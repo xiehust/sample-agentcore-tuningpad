@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -180,9 +181,28 @@ def helm(region: str, eks_name: str, args: list[str], timeout: int = 900) -> str
                 [helm_bin, *argv], capture_output=True, text=True, env=env, timeout=t
             )
 
-        if args[:2] == ["upgrade", "--install"]:
+        if args[:2] != ["upgrade", "--install"]:
+            proc = run(args)
+        else:
             _clear_stuck_release(run, args)
-        proc = run(args)
+            release, ns = _release_ns(args)
+            try:
+                proc = _run_watched(
+                    [helm_bin, *args],
+                    env,
+                    timeout,
+                    lambda: unschedulable_pod(region, eks_name, ns, release),
+                )
+            except _Unschedulable as e:  # fail now instead of at helm's --timeout
+                try:
+                    _clear_stuck_release(run, args)
+                except AppError:
+                    pass  # the next run clears it before installing
+                raise AppError(
+                    "helm.pods_unschedulable",
+                    f"{release} pods cannot be scheduled: the nodes they may use are full",
+                    detail=str(e),
+                ) from None
     if proc.returncode != 0:
         raise AppError(
             "helm.failed",
@@ -192,13 +212,82 @@ def helm(region: str, eks_name: str, args: list[str], timeout: int = 900) -> str
     return proc.stdout
 
 
+# Scheduler messages that mean the nodes a pod may use are full. "no nodes available"
+# is not one: with continuous provisioning the system node can still be joining.
+CAPACITY_MARKERS = ("Too many pods", "Insufficient cpu", "Insufficient memory")
+WATCH_POLL_S = 15.0
+UNSCHEDULABLE_GRACE_S = 60.0
+
+
+def _release_ns(args: list[str]) -> tuple[str, str]:
+    ns = args[args.index("--namespace") + 1] if "--namespace" in args else "default"
+    return args[2], ns
+
+
+def unschedulable_pod(region: str, eks_name: str, namespace: str, release: str) -> str | None:
+    """`<pod>: <scheduler message>` for a release pod blocked by full nodes, else None."""
+    pods = k8s.core(region, eks_name).list_namespaced_pod(
+        namespace, label_selector=f"app.kubernetes.io/instance={release}"
+    )
+    for p in pods.items:
+        for c in (p.status and p.status.conditions) or []:
+            msg = c.message or ""
+            if (
+                c.type == "PodScheduled"
+                and c.status == "False"
+                and c.reason == "Unschedulable"
+                and any(m in msg for m in CAPACITY_MARKERS)
+            ):
+                return f"{p.metadata.name}: {msg}"
+    return None
+
+
+class _Unschedulable(Exception):
+    pass
+
+
+def _run_watched(argv, env, timeout: float, check) -> subprocess.CompletedProcess:
+    """Run helm and poll `check` while it waits. A problem that persists for
+    UNSCHEDULABLE_GRACE_S stops helm and raises `_Unschedulable`."""
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+    )
+    start = time.monotonic()
+    since: float | None = None
+    while True:
+        try:
+            out, err = proc.communicate(timeout=WATCH_POLL_S)
+            return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() - start > timeout:
+            proc.kill()
+            proc.communicate()
+            raise subprocess.TimeoutExpired(argv, timeout)
+        try:
+            problem = check()
+        except Exception:  # noqa: BLE001 - the watch is advisory; helm's own wait still runs
+            problem = None
+        if not problem:
+            since = None
+            continue
+        since = since or time.monotonic()
+        if time.monotonic() - since >= UNSCHEDULABLE_GRACE_S:
+            proc.terminate()
+            try:
+                proc.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+            raise _Unschedulable(problem)
+
+
 def _clear_stuck_release(run, args: list[str]) -> None:
     """A helm process killed mid-operation (backend restart during `--wait`) leaves the
     release `pending-*`, and every later `upgrade --install` fails with "another operation
     is in progress" / "release: already exists". Undo the interrupted operation first:
     a pending first install is uninstalled, a pending upgrade/rollback is rolled back."""
-    release = args[2]
-    ns = args[args.index("--namespace") + 1] if "--namespace" in args else "default"
+    release, ns = _release_ns(args)
     st = run(["status", release, "--namespace", ns, "-o", "json"], 60)
     if st.returncode != 0:
         return  # no such release

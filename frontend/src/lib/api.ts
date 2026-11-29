@@ -330,7 +330,13 @@ export interface CreateClusterBody {
 
 export interface ClusterPreview {
   stack_name: string;
-  template_url: string;
+  template_url: string | null;
+  template_pin: {
+    repo: string;
+    commit: string;
+    lifecycle_repo: string;
+    lifecycle_commit: string;
+  };
   parameters: { ParameterKey: string; ParameterValue: string }[];
   system_instance: string;
   system_price_per_hour: number | null;

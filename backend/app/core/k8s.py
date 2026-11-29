@@ -103,6 +103,13 @@ def custom(region: str, eks_name: str) -> Any:
     return k8s.CustomObjectsApi(api_client(region, eks_name))
 
 
+def forget(region: str, eks_name: str) -> None:
+    """Drop the cached client: an EKS cluster recreated under the same name gets a new
+    endpoint and CA, and the cached client would keep calling the deleted one."""
+    with _lock:
+        _cache.pop((region, eks_name), None)
+
+
 def set_factory(factory: ApiFactory | None) -> None:
     global _factory
     with _lock:

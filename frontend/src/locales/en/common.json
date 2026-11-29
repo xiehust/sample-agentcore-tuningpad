@@ -155,7 +155,9 @@
     "template.invalid_param": "A template parameter has an invalid value.",
     "run.dataset_harness_invalid": "The dataset assigns harnesses this run does not use.",
     "harness.not_installed": "Pick at least one harness, and only harnesses this agent's image contains.",
-    "eval.not_comparable": "Only evaluations of the same dataset split can be compared."
+    "eval.not_comparable": "Only evaluations of the same dataset split can be compared.",
+    "helm.pods_unschedulable": "A component's pods cannot be scheduled because the nodes they may run on are full (pod, CPU or memory limit). Add a node to the system instance group, or use a larger system instance type, then retry.",
+    "cluster.setup_pin_invalid": "The pinned HyperPod setup templates in this TuningPad installation are missing or modified. Restore cluster_assets/hyperpod_setup from Git."
   },
   "common": {
     "apply": "Apply",

@@ -1,8 +1,8 @@
 import json
 import time
-from pathlib import Path
 
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 
 from app.core.db import session_scope
@@ -11,10 +11,9 @@ from app.jobs import engine as eng
 from app.models import Cluster, Job
 from app.services import components as comp
 from app.services import hyperpod as hp
+from app.services import hyperpod_setup as hp_setup
 from app.services import project as proj
 from tests.conftest import StubClient
-
-FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _wait(job_id, timeout=10):
@@ -29,7 +28,8 @@ def _wait(job_id, timeout=10):
 
 
 def test_cfn_parameters_exist_in_official_template():
-    known = set(json.loads((FIXTURES / "hyperpod_main_stack_params.json").read_text()))
+    main = hp_setup.pin()["content"][hp_setup.pin()["main"]]
+    known = set(yaml.safe_load(main)["Parameters"])
     params = hp.cfn_parameters(name="rl-dev", az_ids=["use1-az4", "use1-az6"], tags={"a": "b"})
     keys = {p["ParameterKey"] for p in params}
     assert keys <= known, keys - known
@@ -38,7 +38,7 @@ def test_cfn_parameters_exist_in_official_template():
     assert groups == [
         {
             "InstanceGroupName": "system",
-            "InstanceType": "ml.m5.2xlarge",
+            "InstanceType": "ml.m5.4xlarge",
             "InstanceCount": 1,
             "ThreadsPerCore": 1,
         }

@@ -2,8 +2,8 @@
 cluster discovery, instance-group scaling, training plans.
 
 New clusters are created with the official HyperPod EKS main stack
-(aws/sagemaker-hyperpod-cluster-setup, hosted per region in
-`aws-sagemaker-hyperpod-cluster-setup-<region>-prod`). It builds VPC, private
+(aws/sagemaker-hyperpod-cluster-setup), pinned to one upstream commit and published
+to the project bucket by `hyperpod_setup`. It builds VPC, private
 subnets, the EFA security group, EKS, lifecycle bucket, execution role, the
 HyperPod helm chart, FSx for Lustre (+ `fsx-claim` PVC) and the HyperPod
 cluster with a CPU `system` instance group. GPU instance groups are added and
@@ -22,17 +22,13 @@ from ..core import aws
 from ..core.errors import AppError
 
 SYSTEM_GROUP = "system"
-SYSTEM_INSTANCE = "ml.m5.2xlarge"
+# HyperPod gives pods IPs from one ENI only: an ml.m5.2xlarge caps at 14 pods, which
+# the quick-setup add-ons alone fill. An ml.m5.4xlarge (30 IPs per ENI) leaves room
+# for KubeRay, the LBC and the guardian.
+SYSTEM_INSTANCE = "ml.m5.4xlarge"
 EKS_VERSION = "1.33"
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,30}$")
 DEEP_HEALTH_CHECKS = ["InstanceStress", "InstanceConnectivity"]
-
-
-def template_url(region: str) -> str:
-    return (
-        f"https://aws-sagemaker-hyperpod-cluster-setup-{region}-prod.s3.{region}.amazonaws.com"
-        "/templates/main-stack-eks-based-template.yaml"
-    )
 
 
 def validate_name(name: str) -> None:

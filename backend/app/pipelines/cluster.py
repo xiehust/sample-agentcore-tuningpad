@@ -14,13 +14,14 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from ..core import aws
+from ..core import aws, k8s
 from ..core.db import session_scope, utcnow
 from ..core.errors import AppError, NotFound
 from ..jobs.engine import Stage, StageContext, register
 from ..models import Cluster
 from ..services import components as comp
 from ..services import hyperpod as hp
+from ..services import hyperpod_setup as hp_setup
 from ..services import project as proj
 
 CFN_TIMEOUT_S = 2 * 3600
@@ -108,6 +109,9 @@ def stage_stack(ctx: StageContext) -> None:
     region, name = c["region"], hp.stack_name(c["name"])
     cfn = aws.client("cloudformation", region)
     if not hp.stack_status(region, name):
+        url = hp_setup.publish(region, proj.require_region(region)["bucket"])
+        pinned = hp_setup.summary()
+        ctx.log(f"templates {pinned['repo']}@{pinned['commit'][:12]} published to {url}")
         params = hp.cfn_parameters(
             name=c["name"],
             az_ids=c["params"]["az_ids"],
@@ -117,7 +121,7 @@ def stage_stack(ctx: StageContext) -> None:
         )
         cfn.create_stack(
             StackName=name,
-            TemplateURL=hp.template_url(region),
+            TemplateURL=url,
             Parameters=params,
             Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM", "CAPABILITY_AUTO_EXPAND"],
             OnFailure="DO_NOTHING",
@@ -219,6 +223,7 @@ def _c_reach(ctx, c):
         try:
             return comp.check_reach(c["region"], c["eks_name"])
         except Exception as e:
+            k8s.forget(c["region"], c["eks_name"])  # may be a same-name predecessor's
             last[:] = [f"{type(e).__name__}: {e}"]
             ctx.detail(f"waiting for API access: {last[0][:120]}")
             return None

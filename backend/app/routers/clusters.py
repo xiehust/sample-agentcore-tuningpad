@@ -16,6 +16,7 @@ from ..pipelines import cluster as pc
 from ..services import cluster_deletion
 from ..services import components as comp
 from ..services import hyperpod as hp
+from ..services import hyperpod_setup as hp_setup
 from ..services import nodegroups as ngs
 from ..services import project as proj
 
@@ -91,9 +92,12 @@ def preview(body: CreateBody):
         fsx_capacity_gib=body.fsx_capacity_gib,
     )
     system_price = instances.on_demand_price(region, hp.SYSTEM_INSTANCE)
+    bucket = proj.region_resources(region).get("bucket")
     return {
         "stack_name": hp.stack_name(body.name),
-        "template_url": hp.template_url(region),
+        # Where cluster create publishes the pinned templates (None before Setup ran).
+        "template_url": hp_setup.main_url(region, bucket) if bucket else None,
+        "template_pin": hp_setup.summary(),
         "parameters": params,
         "system_instance": hp.SYSTEM_INSTANCE,
         "system_price_per_hour": system_price,
@@ -110,7 +114,8 @@ def preview(body: CreateBody):
 @router.post("/validate-template")
 def validate_template(region: str | None = None):
     region = region or get_settings().default_region
-    r = aws.client("cloudformation", region).validate_template(TemplateURL=hp.template_url(region))
+    url = hp_setup.publish(region, proj.require_region(region)["bucket"])
+    r = aws.client("cloudformation", region).validate_template(TemplateURL=url)
     return {"parameters": len(r.get("Parameters", [])), "capabilities": r.get("Capabilities", [])}
 
 

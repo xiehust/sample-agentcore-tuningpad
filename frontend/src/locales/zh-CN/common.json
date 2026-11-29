@@ -155,7 +155,9 @@
     "template.invalid_param": "模板参数的取值无效。",
     "run.dataset_harness_invalid": "数据集指定了本次 run 没有选用的 Harness。",
     "harness.not_installed": "至少选一个 Harness，且只能选这个 Agent 镜像里有的。",
-    "eval.not_comparable": "只能比较同一数据集 split 上的评测。"
+    "eval.not_comparable": "只能比较同一数据集 split 上的评测。",
+    "helm.pods_unschedulable": "组件的 Pod 无法调度：可用节点已满（Pod 数、CPU 或内存不足）。请给 system 实例组增加节点，或换用更大的 system 实例类型后重试。",
+    "cluster.setup_pin_invalid": "本 TuningPad 安装中锁定的 HyperPod 建集群模板缺失或被修改。请从 Git 恢复 cluster_assets/hyperpod_setup。"
   },
   "common": {
     "apply": "应用",
