@@ -150,6 +150,12 @@ def _provider(run: dict[str, Any]) -> str:
     return run["compute"].get("provider") or pools.HYPERPOD
 
 
+def _ec2_desired(pool: dict[str, Any] | None) -> int:
+    """Desired size of an EC2 node group from pools.find(); a missing pool has none."""
+    scaling = ((pool or {}).get("raw") or {}).get("scalingConfig") or {}
+    return int(scaling.get("desiredSize") or 0)
+
+
 def _capacity_ec2(ctx: StageContext, run: dict[str, Any], c: dict[str, Any]) -> None:
     group, nodes = run["compute"]["instance_group"], int(run["compute"]["nodes"])
     capacity = run["compute"].get("capacity", "on_demand")
@@ -168,8 +174,11 @@ def _capacity_ec2(ctx: StageContext, run: dict[str, Any], c: dict[str, Any]) -> 
             )
         )
 
-    st = pools.state(c, pools.EC2, group, nodes) if pools.find(c, group) else {"current": 0}
-    if st["current"] < nodes:
+    pool = pools.find(c, group)
+    st = pools.state(c, pools.EC2, group, nodes) if pool else {"current": 0}
+    # Ready nodes alone are not enough: a node group just set to fewer nodes (another run's
+    # scale-down a moment ago) still shows its doomed node Ready, then takes it away.
+    if st["current"] < nodes or _ec2_desired(pool) < nodes:
         if not run["compute"].get("scale_up", True):
             raise AppError("run.no_capacity", f"node group {group} has {st['current']} nodes")
         ensure()
@@ -191,11 +200,13 @@ def _capacity_ec2(ctx: StageContext, run: dict[str, Any], c: dict[str, Any]) -> 
             seen["why"] = why
         if sc["failed"]:
             raise AppError("run.capacity_failed", sc["failed"])
-        if sc["status"] == "ACTIVE" and sc["current"] < nodes:
-            # a node group that was still CREATING could not take the scale-up yet
+        if sc["status"] == "ACTIVE":
+            # a node group that was still CREATING could not take the scale-up yet, or a
+            # scale-down raced this run after the check above
             p = pools.find(c, group)
-            if p and (p["raw"].get("scalingConfig") or {}).get("desiredSize", 0) < nodes:
+            if p and _ec2_desired(p) < nodes:
                 ensure()
+                return False
         return sc["current"] >= nodes
 
     ctx.wait_until(
@@ -209,7 +220,13 @@ def _capacity_ec2(ctx: StageContext, run: dict[str, Any], c: dict[str, Any]) -> 
 def stage_capacity(ctx: StageContext) -> None:
     run = load_run(ctx.target_id)
     svc.validate_training_contract(run["spec"], run["compute"])
-    c = pc.load(run["cluster_id"])
+    _ensure_capacity(ctx, run, pc.load(run["cluster_id"]))
+
+
+def _ensure_capacity(ctx: StageContext, run: dict[str, Any], c: dict[str, Any]) -> None:
+    """Scale the run's pool up to its nodes (if allowed) and wait until they are ready.
+    Used before the first attempt and again before every retry: the pool may have been
+    scaled down in between (Spot reclaim, guardian, another run's scale-down)."""
     if _provider(run) == pools.EC2:
         return _capacity_ec2(ctx, run, c)
     group, nodes = run["compute"]["instance_group"], int(run["compute"]["nodes"])
@@ -474,6 +491,14 @@ def stage_monitor(ctx: StageContext) -> None:
                 save_run(run["id"], status="succeeded")
                 break
             if job_status in ("FAILED", "STOPPED") or deploy == "Failed" or (st is None and name):
+                if (st or {}).get("reason") == "DeadlineExceeded":
+                    # max_hours is a cost cap the user confirmed: a retry would spend it again
+                    kube.delete(region, eks, svc.RAYJOB_API, "RayJob", name)
+                    raise AppError(
+                        "run.max_hours_reached",
+                        f"RayJob {name} reached max_hours "
+                        f"({run['compute'].get('max_hours')} h); stopped without a retry",
+                    )
                 if run["retries"] >= max_retries:
                     raise AppError(
                         "run.failed",
@@ -491,6 +516,7 @@ def stage_monitor(ctx: StageContext) -> None:
                 kube.delete(region, eks, svc.RAYJOB_API, "RayJob", name)
                 save_run(run["id"], retries=run["retries"] + 1, status="retrying")
                 ctx.sleep(30)
+                _ensure_capacity(ctx, load_run(run["id"]), c)
                 _submit(
                     ctx, load_run(run["id"]), int((run["progress"] or {}).get("attempt", 0)) + 1
                 )
@@ -544,7 +570,7 @@ def scale_down_if_idle(c: dict[str, Any], group: str, log, provider: str = pools
             r.id
             for r in s.query(Run).filter(
                 Run.cluster_id == c["id"],
-                Run.status.in_(["running", "retrying", "preparing", "waiting_capacity"]),
+                Run.status.in_(["queued", "running", "retrying", "preparing", "waiting_capacity"]),
             )
             if (r.compute or {}).get("instance_group") == group
         ]

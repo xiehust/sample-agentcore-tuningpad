@@ -116,6 +116,7 @@
     "cluster.plan_required": "需要填写训练计划 ARN",
     "cluster.group_capacity_mismatch": "该实例组使用的是另一种容量来源，请换一个实例组名称",
     "pool.name_taken": "该名称已被本集群的其他计算池使用",
+    "run.max_hours_reached": "本次尝试已达到 run 的最长运行时间，训练已停止。为遵守你确认过的费用上限，未自动重试。如需继续，可从最新 checkpoint 恢复 run。",
     "run.rollout_failure_guard": "连续多个 step 大部分 rollout 失败，训练已停止。为避免重复失败，未执行自动重试。请先检查 agent 和训练日志，再决定是否重试。",
     "run.invalid_training_mode": "训练模式异常。仅支持 sync 和 colocate_async；null 或未知值不能当作同步模式。",
     "run.invalid_batch": "训练批次与 mini 批次大小必须为正整数，且训练批次大小须能被 mini 批次大小整除。",

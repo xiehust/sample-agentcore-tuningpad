@@ -116,6 +116,7 @@
     "cluster.plan_required": "A training plan ARN is required",
     "cluster.group_capacity_mismatch": "This instance group uses a different capacity source; choose another group name",
     "pool.name_taken": "That name is already used by another compute pool on this cluster",
+    "run.max_hours_reached": "Training stopped because this attempt reached the run's max hours. It was not retried automatically, so the cost cap you confirmed holds. Resume the run to continue from the latest checkpoint.",
     "run.rollout_failure_guard": "Training stopped because most rollouts failed for several consecutive steps. Automatic retry was skipped to avoid repeating the failure. Check the agent and training logs before retrying.",
     "run.invalid_training_mode": "Invalid training mode. Only sync and colocate_async are supported; null or unknown values cannot be used as sync.",
     "run.invalid_batch": "Train and mini batch sizes must be positive integers, and the train batch size must be divisible by the mini batch size.",

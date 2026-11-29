@@ -36,7 +36,8 @@ def validate_training_contract(
     """Pure validation before persistence, image/capacity work and every submission.
 
     Legacy specs fall back only when the key is absent. The deadline bounds a RayJob
-    attempt, not capacity waits, retries or the total Run cost.
+    attempt, not capacity waits; an attempt that reaches it ends the Run without a retry
+    (stage_monitor), and budget_usd caps the total Run cost.
     """
     params = rt.merge_params(spec.get("params"))
     mode = rt.validate_training_contract(spec.get("training_mode", "sync"), spec["plan"], params)
@@ -171,6 +172,8 @@ def rayjob_state(region: str, eks: str, name: str) -> dict[str, Any] | None:
         "deployment": st.get("jobDeploymentStatus"),
         "job": st.get("jobStatus"),
         "message": st.get("message") or st.get("reason"),
+        # KubeRay's JobFailedReason, e.g. DeadlineExceeded once activeDeadlineSeconds passed
+        "reason": st.get("reason"),
         "start": st.get("startTime"),
         "end": st.get("endTime"),
         "cluster": st.get("rayClusterName"),

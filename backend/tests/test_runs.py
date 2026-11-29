@@ -552,6 +552,43 @@ def test_run_retries_then_fails(run_env):
         assert r.status == "failed" and r.retries == 1
 
 
+def test_run_reaching_max_hours_is_not_retried(run_env):
+    """KubeRay fails an attempt past activeDeadlineSeconds; a retry would spend the
+    confirmed max_hours again, so the run stops instead (run-ed0fe59c14 retried)."""
+    run_env["states"].append(
+        {"job": "RUNNING", "deployment": "Failed", "reason": "DeadlineExceeded", "message": "x"}
+    )
+    job = _wait(eng.get_engine().start("run.train", "run-1", {}))
+    assert job.status == "failed" and job.error_code == "run.max_hours_reached"
+    names = [m["metadata"]["name"] for m in run_env["applied"] if m["kind"] == "RayJob"]
+    assert names == ["run-1-a0"]
+    assert run_env["deleted"] == ["run-1-a0"]  # its RayCluster stops holding GPU nodes
+    with session_scope() as s:
+        assert s.get(Run, "run-1").retries == 0
+
+
+def test_retry_restores_capacity_scaled_down_in_between(run_env, monkeypatch):
+    """The pool can lose its nodes between attempts (another run's scale-down, Spot reclaim,
+    guardian); a retry scales it back up instead of leaving its head pod Pending."""
+    from app.pipelines import run as pr
+
+    calls = {"n": 0}
+
+    def state(region, eks, name):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            run_env["hp"]["current"] = 0  # the attempt died with its node
+            return {"job": "FAILED", "deployment": "Failed", "message": "node lost"}
+        return {"job": "SUCCEEDED", "deployment": "Complete"}
+
+    monkeypatch.setattr(pr.svc, "rayjob_state", state)
+    job = _wait(eng.get_engine().start("run.train", "run-1", {}))
+    assert job.status == "succeeded", job.error
+    names = [m["metadata"]["name"] for m in run_env["applied"] if m["kind"] == "RayJob"]
+    assert names == ["run-1-a0", "run-1-a1"]
+    assert run_env["hp"]["current"] == 1  # scaled back up before the retry
+
+
 def test_run_budget_stop(run_env, monkeypatch):
     from app.pipelines import run as pr
 
@@ -738,6 +775,8 @@ def test_scale_down_ignores_runs_on_other_pools(run_env):
                 )
             )
 
+    with session_scope() as s:  # the fixture's queued run-1 would hold pool "gpu"
+        s.get(Run, "run-1").status = "stopped"
     c = {"id": "cl-1", "region": "us-east-1", "hyperpod_name": "hp"}
     add("run-od", "gpu-od")
     run_env["hp"]["current"] = 1
@@ -748,6 +787,18 @@ def test_scale_down_ignores_runs_on_other_pools(run_env):
     run_env["hp"]["current"] = 1
     pr.scale_down_if_idle(c, "gpu", logs.append, pr.pools.HYPERPOD)
     assert run_env["hp"]["current"] == 1 and "run-2" in logs[-1]
+
+
+def test_scale_down_keeps_pool_of_a_queued_run(run_env):
+    """A run created right after another one stopped is still queued when the stopped
+    run's finalizer looks for users of the pool; it must count."""
+    from app.pipelines import run as pr
+
+    c = {"id": "cl-1", "region": "us-east-1", "hyperpod_name": "hp"}
+    run_env["hp"]["current"] = 1  # run-1 (fixture) is queued on pool "gpu"
+    logs: list[str] = []
+    pr.scale_down_if_idle(c, "gpu", logs.append, pr.pools.HYPERPOD)
+    assert run_env["hp"]["current"] == 1 and "run-1" in logs[-1]
 
 
 def test_run_preflight_requires_ready_runtime(run_env):

@@ -395,6 +395,70 @@ def test_run_on_ec2_pool_scales_and_waits(monkeypatch):
     ]
 
 
+def test_ec2_capacity_rescales_a_pool_being_scaled_down(monkeypatch):
+    """run-ae9e2df439: the previous run's stop set the pool to 0 seconds earlier; its node
+    still looked Ready, so the run skipped the scale-up and lost the node."""
+    from app.pipelines import run as pr
+
+    pool = {"raw": {"scalingConfig": {"desiredSize": 0}}}
+    calls = []
+
+    def ensure(c, **kw):
+        calls.append(kw["count"])
+        pool["raw"]["scalingConfig"]["desiredSize"] = kw["count"]
+        return "scaled"
+
+    monkeypatch.setattr(pr.pools, "find", lambda c, name: pool)
+    monkeypatch.setattr(pr.pools, "ensure", ensure)
+    monkeypatch.setattr(
+        pr.pools,
+        "state",
+        lambda c, p, n, w: {"current": 1, "status": "ACTIVE", "why": None, "failed": None},
+    )
+    monkeypatch.setattr(pr.pc, "refresh_guardian", lambda cid: None)
+    monkeypatch.setattr(pr, "save_run", lambda rid, **kw: None)
+
+    class Ctx:
+        def log(self, m):
+            pass
+
+        def detail(self, m):
+            pass
+
+        def wait_until(self, fn, **kw):
+            for _ in range(5):
+                if fn():
+                    return
+            raise AssertionError("never ready")
+
+    run = {
+        "id": "run-1",
+        "compute": {
+            "provider": "ec2",
+            "instance_group": "ec2-p5-spot",
+            "instance_type": "p5.48xlarge",
+            "nodes": 1,
+            "capacity": "spot",
+        },
+    }
+    pr._capacity_ec2(Ctx(), run, {"id": "cl-1"})
+    assert calls == [1]  # raised before waiting, although a node looked Ready
+
+    # a scale-down racing the wait itself is caught too
+    pool["raw"]["scalingConfig"]["desiredSize"] = 1
+    seen = iter([0, 1])
+
+    def ready_once(c, p, n, w):
+        if next(seen, 1) == 0:
+            pool["raw"]["scalingConfig"]["desiredSize"] = 0
+        return {"current": 1, "status": "ACTIVE", "why": None, "failed": None}
+
+    monkeypatch.setattr(pr.pools, "state", ready_once)
+    calls.clear()
+    pr._capacity_ec2(Ctx(), run, {"id": "cl-1"})
+    assert calls == [1]
+
+
 def test_ec2_pool_rejects_training_plan(client):
     body = {
         "name": "r",
