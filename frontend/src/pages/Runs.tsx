@@ -474,28 +474,53 @@ function RunWizard() {
 
 /** Validation metrics per Harness: verl reports them per data_source, which a
  * multi-Harness run sets to the Harness. */
-function HarnessCharts({ names, bySource }: { names: string[]; bySource: Record<string, Record<string, [number, number][]>> }) {
+type SourceSeries = Record<string, Record<string, [number, number][]>>;
+
+const HARNESS_CHARTS: { key: "val" | "train"; title: string; sub: string; charts: { variable: string; title: string; fixed01?: boolean }[] }[] = [
+  {
+    key: "train",
+    title: "runs.harnessTrainMetrics",
+    sub: "runs.harnessTrainMetricsSub",
+    charts: [
+      { variable: "reward", title: "runs.harnessChartReward" },
+      { variable: "rows_per_rollout", title: "runs.harnessChartRows" },
+      { variable: "nonlinear", title: "runs.harnessChartNonlinear" },
+    ],
+  },
+  {
+    key: "val",
+    title: "runs.harnessMetrics",
+    sub: "runs.harnessMetricsSub",
+    charts: [
+      { variable: "reward", title: "runs.harnessChartReward" },
+      { variable: "correct", title: "runs.harnessChartCorrect", fixed01: true },
+      { variable: "tool_calls", title: "runs.harnessChartToolCalls" },
+    ],
+  },
+];
+
+function HarnessCharts({ names, val, train }: { names: string[]; val: SourceSeries; train: SourceSeries }) {
   const { t } = useTranslation();
-  const charts: { variable: string; title: string; fixed01?: boolean }[] = [
-    { variable: "reward", title: "runs.harnessChartReward" },
-    { variable: "correct", title: "runs.harnessChartCorrect", fixed01: true },
-    { variable: "tool_calls", title: "runs.harnessChartToolCalls" },
-  ];
+  const data = { val, train };
   return (
-    <Card title={t("runs.harnessMetrics")} sub={t("runs.harnessMetricsSub")}>
-      <div className="tp-grid c3">
-        {charts.map((c) => (
-          <div key={c.variable}>
-            <div className="v2-muted" style={{ marginBottom: 6 }}>{t(c.title)}</div>
-            <LineChart
-              fixed01={c.fixed01}
-              empty={t("runs.noMetrics")}
-              series={names.map((h) => ({ name: h, points: bySource[h]?.[c.variable] ?? [] })).filter((x) => x.points.length)}
-            />
+    <>
+      {HARNESS_CHARTS.map((g) => (
+        <Card key={g.key} title={t(g.title)} sub={t(g.sub)}>
+          <div className="tp-grid c3">
+            {g.charts.map((c) => (
+              <div key={c.variable}>
+                <div className="v2-muted" style={{ marginBottom: 6 }}>{t(c.title)}</div>
+                <LineChart
+                  fixed01={c.fixed01}
+                  empty={t("runs.noMetrics")}
+                  series={names.map((h) => ({ name: h, points: data[g.key][h]?.[c.variable] ?? [] })).filter((x) => x.points.length)}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-    </Card>
+        </Card>
+      ))}
+    </>
   );
 }
 
@@ -606,7 +631,16 @@ function RunDetail({ id }: { id: string }) {
           ]}
         />
         {tab === "metrics" && run.spec.harnesses && (
-          <HarnessCharts names={[...run.spec.harnesses.names, ...Object.keys(run.by_source ?? {}).filter((h) => h !== "unknown" && !run.spec.harnesses?.names.includes(h)).sort()]} bySource={run.by_source ?? {}} />
+          <HarnessCharts
+            names={[
+              ...run.spec.harnesses.names,
+              ...[...new Set([...Object.keys(run.by_source ?? {}), ...Object.keys(run.train_by_source ?? {})])]
+                .filter((h) => h !== "unknown" && !run.spec.harnesses?.names.includes(h))
+                .sort(),
+            ]}
+            val={run.by_source ?? {}}
+            train={run.train_by_source ?? {}}
+          />
         )}
         {tab === "metrics" && (
           <div className="tp-grid c2">

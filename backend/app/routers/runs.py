@@ -10,7 +10,13 @@ from ..catalog import instances, models
 from ..core.db import new_id, session_scope
 from ..core.errors import AppError, NotFound
 from ..jobs.engine import get_engine, job_view, latest_job
-from ..metrics.verl_log import KEY_METRICS, derived_series, source_series, summarize
+from ..metrics.verl_log import (
+    KEY_METRICS,
+    derived_series,
+    source_series,
+    summarize,
+    train_source_series,
+)
 from ..models import AgentRuntime, Dataset, Run, RunMetric
 from ..pipelines import cluster as pc
 from ..pipelines.run import load_run
@@ -275,6 +281,8 @@ def get_run(run_id: str):
     v["series"] |= derived_series(ms)
     # validation per data source; for a multi-Harness run, per Harness
     v["by_source"] = source_series(ms)
+    # training steps per data source (toolkit agent_loop/by_data_source/*)
+    v["train_by_source"] = train_source_series(ms)
     v["metric_keys"] = sorted({k for d in ms.values() for k in d})
     return v
 

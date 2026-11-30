@@ -115,6 +115,40 @@ def source_series(metrics: dict[int, dict[str, float]]) -> dict[str, dict[str, l
     return out
 
 
+# toolkit AgentLoopMetricsMixin: agent_loop/by_data_source/<source>/<metric>/<mean|sum> and
+# .../<source>/sessions, reduced per session over a training step
+_TRAIN = re.compile(r"^agent_loop/by_data_source/(?P<src>.+)/(?P<name>[^/]+)/(?P<stat>mean|sum)$")
+_TRAIN_SESSIONS = re.compile(r"^agent_loop/by_data_source/(?P<src>.+)/sessions$")
+# (metric, statistic) → the variable the console charts per source
+TRAIN_VARIABLES = {
+    ("reward", "mean"): "reward",
+    ("num_trace_records", "mean"): "rows_per_rollout",
+    ("linear_healer_nonlinear", "sum"): "nonlinear",
+}
+
+
+def train_by_source(step_metrics: dict[str, float]) -> dict[str, dict[str, float]]:
+    """A training step's per-source session metrics: {source: {variable: value}} for the
+    TRAIN_VARIABLES plus `sessions` (rollouts of the source that reached the batch)."""
+    out: dict[str, dict[str, float]] = {}
+    for key, value in step_metrics.items():
+        if m := _TRAIN_SESSIONS.match(key):
+            out.setdefault(m["src"], {})["sessions"] = value
+        elif (m := _TRAIN.match(key)) and (var := TRAIN_VARIABLES.get((m["name"], m["stat"]))):
+            out.setdefault(m["src"], {})[var] = value
+    return out
+
+
+def train_source_series(metrics: dict[int, dict[str, float]]) -> dict[str, dict[str, list]]:
+    """{source: {variable: [[step, value], ...]}} of the training steps."""
+    out: dict[str, dict[str, list]] = {}
+    for step in sorted(metrics):
+        for src, vars_ in train_by_source(metrics[step]).items():
+            for var, value in vars_.items():
+                out.setdefault(src, {}).setdefault(var, []).append([step, value])
+    return out
+
+
 def _val_reward(step_metrics: dict[str, float]) -> float | None:
     """The step's validation reward: the mean over data sources (one for most runs)."""
     return _mean_over_sources(step_metrics, "reward")

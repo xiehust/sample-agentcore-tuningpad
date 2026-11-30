@@ -99,3 +99,29 @@ def test_derived_validation_series_average_over_sources():
     s = verl_log.derived_series(metrics)
     assert s["val/reward"] == [[0, pytest.approx(0.3)]]
     assert s["val/acr_failed"] == [[5, pytest.approx(0.2)]]
+
+
+def test_training_metrics_per_data_source():
+    """Toolkit agent_loop/by_data_source/<source>/<metric>/<stat>: per-Harness training
+    reward, training rows per rollout and gateway nonlinear counts; sources may contain /."""
+    from app.metrics import verl_log
+
+    line = (
+        "step:3 - critic/score/mean:0.5"
+        " - agent_loop/by_data_source/claude_code/reward/mean:0.75"
+        " - agent_loop/by_data_source/claude_code/reward/sum:6.0"
+        " - agent_loop/by_data_source/claude_code/num_trace_records/mean:1.5"
+        " - agent_loop/by_data_source/claude_code/linear_healer_nonlinear/sum:4.0"
+        " - agent_loop/by_data_source/claude_code/sessions:8.0"
+        " - agent_loop/by_data_source/org/mini/reward/mean:0.25"
+        " - agent_loop/by_data_source/org/mini/acr_failed/mean:0.0"
+        " - agent_loop/reward/mean:0.5"
+    )
+    step, m = verl_log.parse_line(line)
+    assert verl_log.train_by_source(m) == {
+        "claude_code": {"reward": 0.75, "rows_per_rollout": 1.5, "nonlinear": 4.0, "sessions": 8.0},
+        "org/mini": {"reward": 0.25},
+    }
+    series = verl_log.train_source_series({step: m, 4: {}})
+    assert series["claude_code"]["reward"] == [[3, 0.75]]
+    assert verl_log.by_source(m) == {}  # validation series are separate

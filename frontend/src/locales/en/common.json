@@ -737,7 +737,11 @@
     "harnessesHint": "Each Task gets one of these at random (balanced, fixed seed); all rollouts of a Task use the same one",
     "harnessesWithSeed": "{{names}} · seed {{seed}}",
     "harnessMetrics": "Validation by harness",
-    "harnessMetricsSub": "Each validation Task runs under its assigned harness; per-step training metrics are not split by harness",
+    "harnessMetricsSub": "Each validation Task runs under its assigned harness",
+    "harnessTrainMetrics": "Training by harness",
+    "harnessTrainMetricsSub": "Per training step, over the rollouts of each harness that reached the batch",
+    "harnessChartRows": "Training rows per rollout",
+    "harnessChartNonlinear": "Nonlinear requests (gateway)",
     "harnessChartReward": "Reward",
     "harnessChartCorrect": "Correct",
     "harnessChartToolCalls": "Tool calls"

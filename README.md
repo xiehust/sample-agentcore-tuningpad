@@ -72,12 +72,14 @@ Configuration goes in `config/tuningpad.yaml` (see `config/tuningpad.example.yam
 
 The single source declaration is `backend/pyproject.toml`: Git URL
 `https://github.com/xiehust/agentcore-rl-toolkit.git` at full commit
-`82d339f8da73ed3b71cf5211caa0a946080e2566`: awslabs main `a187900` plus two opt-in gateway
-flags pending upstream: the `require_registered_sessions` guard
-([awslabs/agentcore-rl-toolkit#250](https://github.com/awslabs/agentcore-rl-toolkit/pull/250))
-and `override_client_sampling`, which makes the gateway ignore a harness's own
+`87977fe63ce6424a86860ab6c37e8f75fa200c35`: awslabs main `a187900` plus three changes
+pending upstream: the `require_registered_sessions` gateway guard
+([awslabs/agentcore-rl-toolkit#250](https://github.com/awslabs/agentcore-rl-toolkit/pull/250)),
+`override_client_sampling`, which makes the gateway ignore a harness's own
 `temperature`/`top_p`/`top_k`
-([#251](https://github.com/awslabs/agentcore-rl-toolkit/pull/251)).
+([#251](https://github.com/awslabs/agentcore-rl-toolkit/pull/251)), and agent-loop
+training metrics per `data_source` (`agent_loop/by_data_source/*`, per Harness in a
+multi-Harness run; [#252](https://github.com/awslabs/agentcore-rl-toolkit/pull/252)).
 Toolkit 0.2 contract: agents use `AgentCoreRuntimeApp`, read `payload["_config"]` and
 return `{"reward": float}`. Agents and runtimes built for the 0.1 contract must be rebuilt
 and redeployed before they can train or be evaluated. The trainer image applies

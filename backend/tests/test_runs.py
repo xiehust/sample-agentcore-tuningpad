@@ -1851,3 +1851,23 @@ def test_run_views_report_validation_per_harness(client, run_env):
     assert d["by_source"]["opencode"]["tool_calls"] == [[0, 9.0], [5, 9.0]]
     # the run's own validation curve no longer depends on an "unknown" source
     assert d["series"]["val/reward"] == [[0, pytest.approx(0.3)], [5, pytest.approx(0.7)]]
+
+
+def test_run_view_reports_training_metrics_per_harness(client, run_env):
+    with session_scope() as s:
+        for step, value in ((1, 0.25), (2, 0.5)):
+            key = "agent_loop/by_data_source/claude_code/reward/mean"
+            s.add(RunMetric(run_id="run-1", step=step, key=key, value=value))
+        s.add(
+            RunMetric(
+                run_id="run-1",
+                step=2,
+                key="agent_loop/by_data_source/claude_code/num_trace_records/mean",
+                value=1.8,
+            )
+        )
+    d = client.get("/api/runs/run-1").json()
+    assert d["train_by_source"] == {
+        "claude_code": {"reward": [[1, 0.25], [2, 0.5]], "rows_per_rollout": [[2, 1.8]]}
+    }
+    assert d["by_source"] == {}

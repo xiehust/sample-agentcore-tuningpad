@@ -682,6 +682,8 @@ export interface RunView {
   series?: Record<string, [number, number][]>;
   /** validation per data source (per Harness in multi-Harness runs): {source: {variable: [[step, value]]}} */
   by_source?: Record<string, Record<string, [number, number][]>>;
+  /** training steps per data source: reward, rows_per_rollout, nonlinear, sessions */
+  train_by_source?: Record<string, Record<string, [number, number][]>>;
   metric_keys?: string[];
 }
 
