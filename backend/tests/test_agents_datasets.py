@@ -54,7 +54,7 @@ def test_harnesses_is_a_multiselect_of_installed_choices():
     assert resolve_params("multi_harness", None)["harnesses"] == ["claude_code"]
     picked = resolve_params("multi_harness", {"harnesses": ["opencode", "claude_code"]})
     assert picked["harnesses"] == ["claude_code", "opencode"]  # in the template's order
-    for bad in ([], ["codex"], "claude_code", [1]):
+    for bad in ([], ["aider"], "claude_code", [1]):
         with pytest.raises(AppError) as e:
             resolve_params("multi_harness", {"harnesses": bad})
         assert e.value.code == "template.invalid_param"
@@ -70,6 +70,7 @@ def test_multi_harness_context_passes_the_contract_checks(toolkit_repo, stub_too
         "tool_call_budget": 40.0,
         "harness_max_turns": 200.0,
         "smoke_bedrock_model": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "smoke_responses_model": "openai.gpt-oss-20b",
         "harnesses": ["claude_code"],
     }
     assert svc.static_checks(ctx) == {"errors": [], "warnings": []}

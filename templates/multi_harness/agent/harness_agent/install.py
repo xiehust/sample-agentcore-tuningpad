@@ -14,6 +14,7 @@ VERSIONS = {
     "claude_code": "2.1.332",
     "opencode": "1.19.6",
     "mini_swe_agent": "2.4.6",
+    "codex": "0.172.0",
 }
 
 
@@ -30,6 +31,8 @@ def commands(selected: list[str]) -> list[list[str]]:
         ]
     if "opencode" in selected:
         out += [npm + [f"opencode-ai@{VERSIONS['opencode']}"], ["opencode", "--version"]]
+    if "codex" in selected:  # the npm package pulls the native linux-arm64 binary
+        out += [npm + [f"@openai/codex@{VERSIONS['codex']}"], ["codex", "--version"]]
     if "mini_swe_agent" in selected:
         out += [
             [sys.executable, "-m", "venv", "/opt/mini"],

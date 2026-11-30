@@ -31,7 +31,7 @@ dev = [
 
 [tool.uv.sources]
 # This fixed Git source is authoritative for installation and toolkit source consumers.
-agentcore-rl-toolkit = { git = "https://github.com/xiehust/agentcore-rl-toolkit.git", rev = "87977fe63ce6424a86860ab6c37e8f75fa200c35" }
+agentcore-rl-toolkit = { git = "https://github.com/xiehust/agentcore-rl-toolkit.git", rev = "6c0d46e264dfda2051bdef9ee96a96828dca20a2" }
 
 [tool.uv]
 package = false

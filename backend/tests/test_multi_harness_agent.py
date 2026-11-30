@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT / "templates" / "multi_harness" / "agent"))
 
 from harness_agent import (  # noqa: E402
     claude_code,
+    codex,
     install,
     mini_swe_agent,
     opencode,
@@ -537,6 +538,81 @@ def test_mini_swe_agent_counts_tool_calls_in_its_trajectory():
     assert mini_swe_agent.parse("").tool_calls == 0  # no trajectory written
 
 
+# ---------------- #13: Codex ----------------
+
+
+def _overrides(cmd: list[str]) -> dict[str, str]:
+    pairs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"]
+    return dict(p.split("=", 1) for p in pairs)
+
+
+def test_codex_runs_against_the_gateways_responses_route():
+    launch = codex.build("Solve it", GATEWAY, region="us-east-1", max_turns=200, smoke_model="x")
+    assert launch.cmd[:3] == ["codex", "exec", "--json"] and launch.cmd[-1] == "-"
+    assert launch.stdin == "Solve it"
+    assert {
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--dangerously-bypass-approvals-and-sandbox",
+    } <= set(launch.cmd)
+    o = _overrides(launch.cmd)
+    assert o["model"] == '"Qwen/Qwen3.5-4B"' and o["model_provider"] == '"tp"'
+    assert 'base_url = "http://10.0.0.5:18765/v1"' in o["model_providers.tp"]
+    assert 'wire_api = "responses"' in o["model_providers.tp"]
+    assert f'env_key = "{codex.KEY_ENV}"' in o["model_providers.tp"]
+    # nothing but the gateway: no web search, update check, analytics or history
+    assert o["web_search"] == '"disabled"' and o["check_for_update_on_startup"] == "false"
+    assert o["analytics.enabled"] == "false" and o["history.persistence"] == '"none"'
+    assert launch.env[codex.KEY_ENV] == "sid-123"  # the gateway session id
+    assert not any(k.startswith("AWS_") for k in launch.env)
+
+
+def test_codex_smoke_uses_bedrock_responses_with_the_smoke_token():
+    smoke = {**GATEWAY, "smoke": True, "api_key": "bedrock-token"}
+    launch = codex.build("Solve it", smoke, region="ap-northeast-1", max_turns=5, smoke_model="m-x")
+    o = _overrides(launch.cmd)
+    assert (
+        'base_url = "https://bedrock-mantle.ap-northeast-1.api.aws/v1"' in o["model_providers.tp"]
+    )
+    assert o["model"] == '"m-x"' and launch.env[codex.KEY_ENV] == "bedrock-token"
+
+
+def test_codex_counts_tool_items_and_reports_access_failures():
+    events = [
+        {"type": "thread.started"},
+        {"type": "item.started", "item": {"type": "command_execution"}},
+        {"type": "item.completed", "item": {"type": "command_execution"}},
+        {"type": "item.completed", "item": {"type": "file_change"}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}},
+        {"type": "turn.completed"},
+    ]
+    parsed = codex.parse("\n".join(json.dumps(e) for e in events))
+    assert parsed.tool_calls == 2 and parsed.warning is None
+    failed = [
+        {
+            "type": "turn.failed",
+            "error": {"message": "unexpected status 403 Forbidden: access denied"},
+        }
+    ]
+    assert "access denied" in codex.parse(json.dumps(failed[0])).warning
+
+
+def test_the_codex_smoke_reads_its_own_template_param(world):
+    procs = FakeProcesses(world["paths"], stream=json.dumps({"type": "turn.completed"}))
+    out = rollout.run_rollout(
+        {**world["payload"], "harness": "codex", "_config": {**GATEWAY, "smoke": True}},
+        params={**PARAMS, "harnesses": ["codex"], "smoke_responses_model": "openai.gpt-oss-20b"},
+        paths=world["paths"],
+        read=world["read"],
+        fetch_tree=world["fetch_tree"],
+        run=procs,
+        kill_user=procs.kill_user,
+        region="us-east-1",
+    )
+    assert out["harness"] == "codex"
+    assert _overrides(procs.calls[0]["cmd"])["model"] == '"openai.gpt-oss-20b"'
+
+
 # ---------------- S18: harness selection and files ----------------
 
 
@@ -595,5 +671,7 @@ def test_install_commands_follow_the_selected_harnesses():
     assert f"opencode-ai@{install.VERSIONS['opencode']}" in all3
     assert f"mini-swe-agent=={install.VERSIONS['mini_swe_agent']}" in all3
     assert "/opt/mini" in all3  # its own venv, away from the Task environment
+    with_codex = " | ".join(" ".join(c) for c in install.commands(["codex"]))
+    assert f"@openai/codex@{install.VERSIONS['codex']}" in with_codex
     with pytest.raises(ValueError):
-        install.commands(["codex"])
+        install.commands(["aider"])

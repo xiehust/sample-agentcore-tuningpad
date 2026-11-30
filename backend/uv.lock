@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 [[package]]
 name = "agentcore-rl-toolkit"
 version = "0.2.0"
-source = { git = "https://github.com/xiehust/agentcore-rl-toolkit.git?rev=87977fe63ce6424a86860ab6c37e8f75fa200c35#87977fe63ce6424a86860ab6c37e8f75fa200c35" }
+source = { git = "https://github.com/xiehust/agentcore-rl-toolkit.git?rev=6c0d46e264dfda2051bdef9ee96a96828dca20a2#6c0d46e264dfda2051bdef9ee96a96828dca20a2" }
 
 [package.optional-dependencies]
 rollout = [
@@ -1657,7 +1657,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentcore-rl-toolkit", extras = ["rollout"], git = "https://github.com/xiehust/agentcore-rl-toolkit.git?rev=87977fe63ce6424a86860ab6c37e8f75fa200c35" },
+    { name = "agentcore-rl-toolkit", extras = ["rollout"], git = "https://github.com/xiehust/agentcore-rl-toolkit.git?rev=6c0d46e264dfda2051bdef9ee96a96828dca20a2" },
     { name = "aws-bedrock-token-generator", specifier = "==1.1.0" },
     { name = "boto3", specifier = "==1.43.83" },
     { name = "fastapi", specifier = "==0.139.0" },

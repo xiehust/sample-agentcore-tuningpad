@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, mini_swe_agent, opencode, reward
+from . import claude_code, codex, mini_swe_agent, opencode, reward
 from .procenv import base_env
 
-HARNESSES = {h.NAME: h for h in (claude_code, opencode, mini_swe_agent)}
+HARNESSES = {h.NAME: h for h in (claude_code, opencode, mini_swe_agent, codex)}
 HARNESS_USER = "harness"
 DEFAULT_HARNESS_TIMEOUT_S = 1200.0
 # TuningPad's smoke waits 600s per rollout; leave room for staging and the Verifier
@@ -195,7 +195,8 @@ def run_rollout(
         config,
         region=region,
         max_turns=int(params["harness_max_turns"]),
-        smoke_model=params["smoke_bedrock_model"],
+        # the Bedrock model a Harness switches to in the smoke test (template param)
+        smoke_model=params[getattr(harness, "SMOKE_MODEL_PARAM", "smoke_bedrock_model")],
     )
     for path, content in launch.files.items():
         write_file(path, content)

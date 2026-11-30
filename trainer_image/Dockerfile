@@ -55,12 +55,14 @@ ENV PATH=/opt/toolkit/.venv/bin:/usr/local/cuda/bin:/opt/amazon/efa/bin:$PATH \
     TUNINGPAD_PROFILE=$PROFILE
 # The rendered agent-loop YAML sets require_registered_sessions (and, for templates that
 # declare it, override_client_sampling), which the agent loop would silently swallow if
-# a toolkit revision lacked them: assert both are wired.
+# a toolkit revision lacked them: assert both are wired. The Codex Harness needs the
+# gateway's /v1/responses route (ResponsesAdapter, mounted by default).
 RUN python -c "import inspect, verl, vllm, agentcore_rl_toolkit.backends.verl.trainer; \
 from agentcore_rl_toolkit.backends.verl.agent_loop import AgentCoreAgentLoop; \
 from agentcore_rl_toolkit.backends.verl.gateway_host import get_or_start_gateway; \
-from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway; \
+from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway, _ADAPTER_REGISTRY; \
 assert all('require_registered_sessions' in inspect.signature(f).parameters \
            and 'override_client_sampling' in inspect.signature(f).parameters \
            for f in (AgentCoreAgentLoop.__init__, get_or_start_gateway, RolloutGateway.__init__)); \
+assert 'responses' in _ADAPTER_REGISTRY; \
 print('verl', verl.__version__, 'vllm', vllm.__version__)"
