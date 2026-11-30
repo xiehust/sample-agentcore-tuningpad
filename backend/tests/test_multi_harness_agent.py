@@ -383,6 +383,17 @@ def _run(world, procs, payload=None):
     )
 
 
+def test_a_task_without_input_files_starts_with_an_empty_input_dir(world):
+    """Uploaded Harbor Tasks without an input/ folder carry no input_uri (#14)."""
+    (world["paths"].inputs).mkdir(parents=True)
+    (world["paths"].inputs / "stale.csv").write_text("from an earlier rollout")
+    procs = FakeProcesses(world["paths"])
+    payload = {k: v for k, v in world["payload"].items() if k != "input_uri"}
+    out = _run(world, procs, payload)
+    assert procs.calls[0]["inputs"] == []
+    assert out["metrics"]["correct"] == 1
+
+
 def test_what_the_harness_writes_into_the_verifier_dirs_is_discarded(world):
     procs = FakeProcesses(world["paths"], tamper=True, verifier_reward=None)
     out = _run(world, procs)

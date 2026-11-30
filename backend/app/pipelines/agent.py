@@ -10,6 +10,7 @@ from ..jobs.engine import Stage, StageContext, register
 from ..models import Agent, AgentRuntime, Dataset
 from ..services import agents as svc
 from ..services import project as proj
+from ..services import task_environment
 from ..templates_lib import get_template
 
 
@@ -94,7 +95,10 @@ def stage_build(ctx: StageContext) -> None:
     from pathlib import Path
 
     tag = f"tuningpad/{ctx.target_id}:latest"
-    svc.docker_build(Path(ctx.context["context_dir"]), tag, ctx.log)
+    env = svc.environment_dir(ctx.target_id)
+    svc.docker_build(
+        Path(ctx.context["context_dir"]), tag, ctx.log, environment=env if env.is_dir() else None
+    )
     ctx.set("local_tag", tag)
 
 
@@ -181,9 +185,11 @@ def _base_smoke_payloads(
             )
             if region:
                 q = q.filter(Dataset.region == region)
-            ds = q.order_by(Dataset.created_at.desc()).first()
-            if ds and ds.sample:
-                return [row["payload"] for row in ds.sample[:2]]
+            # only Tasks written for this Agent's environment run in it
+            want = task_environment.of_agent(agent["config"])
+            for ds in q.order_by(Dataset.created_at.desc()):
+                if task_environment.of_dataset(ds.environment) == want and ds.sample:
+                    return [row["payload"] for row in ds.sample[:2]]
     return []
 
 

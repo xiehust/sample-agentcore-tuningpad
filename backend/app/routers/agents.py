@@ -11,7 +11,7 @@ from ..core.config import get_settings
 from ..core.db import new_id, session_scope
 from ..core.errors import AppError, Conflict, NotFound
 from ..jobs.engine import get_engine, job_view, latest_job
-from ..models import Agent, AgentRuntime, Cluster
+from ..models import Agent, AgentRuntime, Cluster, Dataset
 from ..pipelines.agent import load_agent, load_runtime
 from ..services import agents as svc
 from ..templates_lib import get_template, list_templates, resolve_params
@@ -100,6 +100,27 @@ class CreateBody(BaseModel):
     image_uri: str | None = None
     smoke_payloads: list[dict[str, Any]] = Field(default_factory=list)
     region: str | None = None
+    # templates with `environment.from_dataset`: build this Harbor dataset's environment
+    environment_dataset_id: str | None = None
+
+
+def _environment_config(template_id: str, dataset_id: str, region: str) -> dict[str, Any]:
+    t = get_template(template_id)
+    if not (t.get("environment") or {}).get("from_dataset"):
+        raise AppError(
+            "agent.environment_dataset_invalid", f"template {template_id} has a fixed environment"
+        )
+    with session_scope() as s:
+        d = s.get(Dataset, dataset_id)
+        env = dict(d.environment or {}) if d else {}
+        ok = d is not None and d.status == "ready" and d.template_id == template_id
+        ok = ok and d.region == region and bool(env.get("digest"))
+    if not ok:
+        raise AppError(
+            "agent.environment_dataset_invalid",
+            "pick a ready Harbor dataset of this template, in the Agent's region",
+        )
+    return {"environment_dataset_id": dataset_id, "environment_digest": env["digest"]}
 
 
 @router.post("")
@@ -112,6 +133,8 @@ def create_agent(body: CreateBody):
             raise AppError("agent.template_required", "template_id is required")
         get_template(body.template_id)
         config["params"] = resolve_params(body.template_id, body.params)
+        if body.environment_dataset_id:
+            config |= _environment_config(body.template_id, body.environment_dataset_id, region)
     else:
         if not body.image_uri:
             raise AppError("agent.image_required", "image_uri is required")

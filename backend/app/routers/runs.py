@@ -29,7 +29,7 @@ from ..render.train import (
     merge_params,
 )
 from ..services import agents as agents_svc
-from ..services import harness_assign, pools
+from ..services import harness_assign, pools, task_environment
 from ..services import hyperpod as hp
 from ..services import project as proj
 from ..services import runs as svc
@@ -117,6 +117,7 @@ def _validate(body: CreateRun) -> dict[str, Any]:
             if not va or va.status != "ready" or body.val_split not in (va.splits or {}):
                 raise AppError("run.bad_dataset", f"validation split {body.val_split} not found")
         uris = svc.dataset_uris(tr.splits, va.splits if va else None, body.val_split)
+        task_environment.require_match(agent.config if agent else None, tr, va)
     harnesses = harness_assign.choose(installed, body.harnesses)
     if harnesses:
         harness_assign.validate_datasets(region, uris, installed)

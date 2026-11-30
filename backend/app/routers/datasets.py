@@ -32,6 +32,7 @@ def _view(d: Dataset) -> dict[str, Any]:
         "prompt_field": d.prompt_field,
         "has_prompt_column": d.has_prompt_column,
         "stats": d.stats or {},
+        "environment": d.environment,
         "created_at": d.created_at,
         "job": job_view(j) if j else None,
     }
@@ -181,6 +182,47 @@ async def upload(
             )
         )
     return {"id": did, "job_id": get_engine().start("dataset.ingest", did, payload)}
+
+
+@router.post("/harbor")
+async def upload_harbor(
+    name: str = Form(...),
+    file: UploadFile = File(...),
+    template_id: str = Form(...),
+    val_fraction: float = Form(0.1),
+    region: str | None = Form(None),
+):
+    """A .zip / .tar.gz of Harbor Task directories that share one environment."""
+    t = get_template(template_id)
+    if not (t.get("dataset") or {}).get("harbor_upload"):
+        raise AppError("dataset.no_harbor", f"template {template_id} takes no Harbor Tasks")
+    if not 0 <= val_fraction < 0.9:
+        raise AppError("dataset.bad_fraction", "val_fraction must be in [0, 0.9)")
+    region = region or get_settings().default_region
+    proj.require_region(region)
+    pay = t.get("payload") or {}
+    did = new_id("ds")
+    up = svc.local_dir(did) / "upload"
+    up.mkdir(parents=True, exist_ok=True)
+    path = await _save_upload(file, up)
+    with session_scope() as s:
+        s.add(
+            Dataset(
+                id=did,
+                name=name,
+                region=region,
+                source=f"upload:{harbor.HARBOR}",
+                template_id=template_id,
+                status="validating",
+                prompt_field=pay.get("prompt_field") or "prompt",
+                has_prompt_column=bool(pay.get("explicit_prompt_column")),
+                splits={},
+                sample=[],
+                stats={},
+            )
+        )
+    job = get_engine().start("dataset.harbor", did, {"file": path, "val_fraction": val_fraction})
+    return {"id": did, "job_id": job}
 
 
 @router.delete("/{dataset_id}")

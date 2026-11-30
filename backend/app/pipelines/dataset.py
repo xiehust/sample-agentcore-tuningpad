@@ -1,4 +1,5 @@
-"""Dataset pipelines: dataset.ingest (uploaded files) and dataset.builtin."""
+"""Dataset pipelines: dataset.ingest (uploaded files), dataset.builtin and dataset.harbor
+(an uploaded archive of Harbor Tasks)."""
 
 from __future__ import annotations
 
@@ -104,6 +105,26 @@ def stage_builtin(ctx: StageContext) -> None:
     _write(ctx, splits)
 
 
+def stage_harbor(ctx: StageContext) -> None:
+    d = _load(ctx.target_id)
+    res = proj.require_region(d["region"])
+    data = harbor.harbor_upload_rows(
+        d["id"],
+        d["region"],
+        res["bucket"],
+        ctx.log,
+        Path(ctx.payload["file"]),
+        val_fraction=float(ctx.payload.get("val_fraction", 0.1)),
+    )
+    splits = {k: data[k] for k in ("train", "val", "test") if data.get(k)}
+    for rows in splits.values():
+        svc.validate_rows(
+            rows, prompt_field=d["prompt_field"], explicit_prompt=d["has_prompt_column"]
+        )
+    _save(d["id"], stats={k: len(v) for k, v in splits.items()}, environment=data["environment"])
+    _write(ctx, splits)
+
+
 def _done(target: str, status: str, error: str | None) -> None:
     if status != "succeeded":
         _save(target, status="failed")
@@ -111,3 +132,4 @@ def _done(target: str, status: str, error: str | None) -> None:
 
 register("dataset.ingest", [Stage("ingest", stage_ingest)], on_finish=_done)
 register("dataset.builtin", [Stage("generate", stage_builtin)], on_finish=_done)
+register("dataset.harbor", [Stage("stage", stage_harbor)], on_finish=_done)

@@ -505,7 +505,9 @@ export interface Template {
   verified: boolean;
   params: TemplateParam[];
   payload: { prompt_field: string | null; required: string[]; explicit_prompt_column?: boolean };
-  dataset?: { builtin?: string };
+  dataset?: { builtin?: string; harbor_upload?: boolean };
+  /** the Task environment the Agent image is layered on; from_dataset: an uploaded Harbor dataset's */
+  environment?: { dir: string; from_dataset?: boolean };
   agent_loop: Record<string, unknown>;
   presets: TemplatePreset[];
 }
@@ -536,7 +538,7 @@ export interface AgentView {
   source: "template" | "upload" | "image";
   template_id: string | null;
   contract: string;
-  config: { region?: string; params?: Record<string, unknown>; smoke_payloads?: unknown[]; filename?: string };
+  config: { region?: string; params?: Record<string, unknown>; smoke_payloads?: unknown[]; filename?: string; environment_dataset_id?: string; environment_digest?: string };
   image_uri: string | null;
   status: string;
   checks: { static?: { errors: string[]; warnings: string[] }; probe?: { ping: number }; image?: { size_bytes: number; architectures: string[] } };
@@ -549,7 +551,7 @@ export const agentApi = {
   templates: () => get<Template[]>("/api/templates"),
   list: () => get<AgentView[]>("/api/agents"),
   get: (id: string) => get<AgentView>(`/api/agents/${id}`),
-  create: (body: { name: string; source: "template" | "image"; template_id?: string; params?: Record<string, unknown>; image_uri?: string; smoke_payloads?: unknown[]; region: string }) =>
+  create: (body: { name: string; source: "template" | "image"; template_id?: string; params?: Record<string, unknown>; image_uri?: string; smoke_payloads?: unknown[]; region: string; environment_dataset_id?: string }) =>
     post<{ id: string; job_id: string }>("/api/agents", body),
   upload: (form: FormData) => requestForm<{ id: string; job_id: string }>("/api/agents/upload", form),
   rebuild: (id: string) => post<{ job_id: string }>(`/api/agents/${id}/rebuild`),
@@ -572,6 +574,8 @@ export interface DatasetView {
   prompt_field: string;
   has_prompt_column: boolean;
   stats: Record<string, number>;
+  /** uploaded Harbor Tasks: the shared Task environment (Dockerfile or FROM docker_image) */
+  environment?: { s3_uri: string; digest: string; docker_image: string | null; generated: boolean } | null;
   created_at: string;
   job: Job | null;
 }
@@ -600,6 +604,7 @@ export const datasetApi = {
   builtin: (body: BuiltinBody) => post<{ id: string; job_id: string }>("/api/datasets/builtin", body),
   builtinEstimate: (body: BuiltinBody) => post<BuiltinEstimate>("/api/datasets/builtin/estimate", body),
   upload: (form: FormData) => requestForm<{ id: string; job_id: string }>("/api/datasets/upload", form),
+  harbor: (form: FormData) => requestForm<{ id: string; job_id: string }>("/api/datasets/harbor", form),
   remove: (id: string) => del<{ ok: boolean }>(`/api/datasets/${id}`),
 };
 

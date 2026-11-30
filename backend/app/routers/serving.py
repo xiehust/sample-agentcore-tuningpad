@@ -151,9 +151,9 @@ class EvalBody(BaseModel):
 
 @evals.post("")
 def create_eval(body: EvalBody):
-    from ..models import Agent, AgentRuntime
+    from ..models import Agent, AgentRuntime, Dataset
     from ..services import agents as agents_svc
-    from ..services import harness_assign
+    from ..services import harness_assign, task_environment
 
     with session_scope() as s:
         rt = s.get(AgentRuntime, body.agent_runtime_id)
@@ -162,6 +162,9 @@ def create_eval(body: EvalBody):
         region, contract = rt.region, rt.contract
         agent = s.get(Agent, rt.agent_id)
         installed = harness_assign.installed(agent.config if agent else None)
+        task_environment.require_match(
+            agent.config if agent else None, s.get(Dataset, body.dataset_id)
+        )
     agents_svc.require_contract(contract)
     harnesses = harness_assign.choose(installed, body.harnesses)
     if body.observe:

@@ -76,7 +76,8 @@ function CreateDataset() {
   const navigate = useNavigate();
   const toast = useV2Toast();
   const templates = useLoad(agentApi.templates, "templates");
-  const [mode, setMode] = useState<"builtin" | "upload">("builtin");
+  const [mode, setMode] = useState<"builtin" | "upload" | "harbor">("builtin");
+  const [archive, setArchive] = useState<File | null>(null);
   const [templateId, setTemplateId] = useState("gsm8k_math");
   const [name, setName] = useState("");
   const [region, setRegion] = useState("us-east-1");
@@ -95,6 +96,8 @@ function CreateDataset() {
   const [forTemplate, setForTemplate] = useState("");
   const [busy, setBusy] = useState(false);
   const builtinTemplates = (templates.data ?? []).filter((x) => x.dataset?.builtin);
+  const harborTemplates = (templates.data ?? []).filter((x) => x.dataset?.harbor_upload);
+  const harborTemplate = harborTemplates.find((x) => x.id === templateId) ?? harborTemplates[0];
   const builtinKind = builtinTemplates.find((x) => x.id === templateId)?.dataset?.builtin;
   const builtinBody = (): BuiltinBody => ({
     template_id: templateId,
@@ -124,6 +127,15 @@ function CreateDataset() {
       let id: string;
       if (mode === "builtin") {
         id = (await datasetApi.builtin(builtinBody())).id;
+      } else if (mode === "harbor") {
+        if (!archive || !harborTemplate) throw new Error(t("datasets.harborArchiveRequired"));
+        const f = new FormData();
+        f.append("name", name || archive.name.replace(/\.(zip|tar\.gz|tgz|tar)$/i, ""));
+        f.append("file", archive);
+        f.append("template_id", harborTemplate.id);
+        f.append("val_fraction", valFraction || "0");
+        f.append("region", region);
+        id = (await datasetApi.harbor(f)).id;
       } else {
         if (!train) throw new Error(t("datasets.trainRequired"));
         const f = new FormData();
@@ -158,6 +170,9 @@ function CreateDataset() {
           <div className="tp-tiles">
             <OptionCard title={t("datasets.builtin")} desc={t("datasets.builtinDesc")} on={mode === "builtin"} onClick={() => setMode("builtin")} />
             <OptionCard title={t("datasets.upload")} desc={t("datasets.uploadDesc")} on={mode === "upload"} onClick={() => setMode("upload")} />
+            {harborTemplates.length > 0 && (
+              <OptionCard title={t("datasets.harbor")} desc={t("datasets.harborDesc")} on={mode === "harbor"} onClick={() => setMode("harbor")} />
+            )}
           </div>
         </Card>
         <Card title={t("agents.basics")}>
@@ -207,6 +222,21 @@ function CreateDataset() {
                 </Field>
               </div>
             )}
+          </Card>
+        ) : mode === "harbor" ? (
+          <Card title={t("datasets.harborFiles")} sub={t("datasets.harborFilesDesc")}>
+            <div className="v2-form cols-2">
+              <Field label={t("datasets.harborArchive")} required>
+                <input type="file" accept=".zip,.tar.gz,.tgz,.tar" onChange={(e) => setArchive(e.target.files?.[0] ?? null)} />
+              </Field>
+              <Field label={t("datasets.forTemplate")}>
+                <Select value={harborTemplate?.id ?? ""} onChange={setTemplateId} options={harborTemplates.map((x) => ({ value: x.id, label: loc(x.name) }))} />
+              </Field>
+              <Field label={t("datasets.valFraction")} hint={t("datasets.harborValHint")}>
+                <input className="v2-input" type="number" step="0.01" min={0} max={0.5} value={valFraction} onChange={(e) => setValFraction(e.target.value)} />
+              </Field>
+            </div>
+            <Alert tone="info">{t("datasets.harborFormat")}</Alert>
           </Card>
         ) : (
           <Card title={t("datasets.files")} sub={t("datasets.filesDesc")}>
@@ -265,6 +295,14 @@ function DatasetDetail({ id }: { id: string }) {
             items={[
               { label: t("datasets.source"), value: ds.source },
               { label: t("datasets.promptField"), value: ds.has_prompt_column ? t("datasets.explicitPromptShort") : ds.prompt_field },
+              ...(ds.environment
+                ? [{
+                    label: t("datasets.environment"),
+                    value: ds.environment.generated
+                      ? t("datasets.environmentFrom", { image: ds.environment.docker_image })
+                      : <span className="tp-mono">{ds.environment.s3_uri}Dockerfile</span>,
+                  }]
+                : []),
               ...Object.entries(ds.splits).map(([k, v]) => ({ label: `${k} (${num(v.rows, 0)})`, value: <span className="tp-mono">{v.s3_uri}</span> })),
             ]}
           />

@@ -35,9 +35,14 @@ params:
     default: "global.anthropic.claude-haiku-4-5-20251001-v1:0"
 payload:
   prompt_field: null           # payload carries S3 URIs; the prompt column is the Task instruction
-  required: [task_id, task_uri, input_uri]
+  required: [task_id, task_uri]  # input_uri: only for Tasks with input files
   explicit_prompt_column: true
-dataset: {builtin: smoldataenvs}
+# built-in SmolDataEnvs, or an uploaded .zip/.tar.gz of Harbor Task directories that share
+# one environment; an Agent built for such a dataset builds that environment instead
+dataset: {builtin: smoldataenvs, harbor_upload: true}
+# The Task environment the Agent image is layered on (agent/Dockerfile): environment/ here,
+# or the environment of an uploaded Harbor dataset picked when the Agent is created
+environment: {dir: environment, from_dataset: true}
 agent_loop:
   max_tokens_per_turn: 4096
   max_rollout_time: 1200

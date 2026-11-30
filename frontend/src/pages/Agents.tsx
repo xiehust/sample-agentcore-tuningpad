@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { CheckGroup } from "../components/CheckGroup";
 import { JobPanel } from "../components/JobPanel";
 import { StatusTag } from "../components/StatusTag";
-import { agentApi, clusterApi, errorMessage, type AgentView, type PlatformChoice, type Template } from "../lib/api";
+import { agentApi, clusterApi, datasetApi, errorMessage, type AgentView, type PlatformChoice, type Template } from "../lib/api";
 import { useLocalized } from "../lib/localized";
 import { dateTime } from "../lib/format";
 import { DETAIL_POLL_MS, LIST_POLL_MS, usePoll } from "../lib/poll";
@@ -115,7 +115,13 @@ function CreateAgent() {
   const [file, setFile] = useState<File | null>(null);
   const [smoke, setSmoke] = useState("[]");
   const [busy, setBusy] = useState(false);
+  const [envDataset, setEnvDataset] = useState("");
   const tpl = templates.data?.find((x) => x.id === templateId);
+  const datasets = useLoad(datasetApi.list, "datasets");
+  // uploaded Harbor datasets of this template: an Agent can build one's Task environment
+  const envDatasets = (datasets.data ?? []).filter(
+    (d) => d.template_id === templateId && d.environment && d.status === "ready" && d.region === region,
+  );
 
   const submit = async () => {
     setBusy(true);
@@ -135,7 +141,16 @@ function CreateAgent() {
         form.append("region", region);
         id = (await agentApi.upload(form)).id;
       } else {
-        id = (await agentApi.create({ name, source: source === "template" ? "template" : "image", template_id: source === "template" ? templateId : undefined, params, image_uri: source === "image" ? imageUri : undefined, smoke_payloads: payloads, region })).id;
+        id = (await agentApi.create({
+          name,
+          source: source === "template" ? "template" : "image",
+          template_id: source === "template" ? templateId : undefined,
+          params,
+          image_uri: source === "image" ? imageUri : undefined,
+          smoke_payloads: payloads,
+          region,
+          environment_dataset_id: source === "template" && tpl?.environment?.from_dataset && envDataset ? envDataset : undefined,
+        })).id;
       }
       navigate(`/agents?view=detail&id=${id}`);
     } catch (err) {
@@ -179,7 +194,7 @@ function CreateAgent() {
                       desc={loc(x.description)}
                       on={templateId === x.id}
                       badge={x.verified ? <Tag tone="green">{t("agents.verified")}</Tag> : undefined}
-                      onClick={() => { setTemplateId(x.id); setName(x.id.replace(/_/g, "-")); setParams({}); }}
+                      onClick={() => { setTemplateId(x.id); setName(x.id.replace(/_/g, "-")); setParams({}); setEnvDataset(""); }}
                       testId={`tp-template-${x.id}`}
                     />
                   ))}
@@ -201,6 +216,20 @@ function CreateAgent() {
               </Field>
             </div>
           </Card>
+          {source === "template" && tpl?.environment?.from_dataset && (
+            <Card title={t("agents.environment")} sub={t("agents.environmentDesc")}>
+              <Field label={t("agents.environmentSource")} full>
+                <Select
+                  value={envDataset}
+                  onChange={setEnvDataset}
+                  options={[
+                    { value: "", label: t("agents.environmentDefault", { template: loc(tpl.name) }) },
+                    ...envDatasets.map((d) => ({ value: d.id, label: t("agents.environmentOf", { name: d.name }) })),
+                  ]}
+                />
+              </Field>
+            </Card>
+          )}
           {source === "template" && tpl && tpl.params.length > 0 && (
             <Card title={t("agents.templateParams")} sub={loc(tpl.name)}>
               <ParamFields tpl={tpl} values={params} onChange={setParams} />

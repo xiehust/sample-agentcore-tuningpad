@@ -134,10 +134,77 @@ def _copy_overlay(src: Path, ctx: Path) -> None:
             shutil.copy2(p, dest)
 
 
+ENV_STAGE = "tp_environment"  # the Task environment stage the template's Agent layer uses
+AGENT_CONTEXT = "tp_agent"  # named build context: the Agent folder
+_FROM = re.compile(r"^(?P<head>[ \t]*FROM[ \t]+)(?P<rest>\S.*?)[ \t]*$", re.I | re.M)
+_AS = re.compile(r"[ \t]+AS[ \t]+\S+$", re.I)
+_CHECK_OUTPUT = re.compile(r"^(?:#\d+ [\d.]+ )?(TuningPad: .+)$")
+
+
+def environment_dir(agent_id: str) -> Path:
+    """The Task environment's build context, next to the Agent's (never inside it)."""
+    return build_dir(agent_id) / "environment"
+
+
+def merge_dockerfiles(environment: str, agent: str) -> str:
+    """The environment's Dockerfile with its last stage named ENV_STAGE, then the Agent
+    layer (which starts FROM ENV_STAGE)."""
+    froms = list(_FROM.finditer(environment))
+    if not froms:
+        raise AppError("agent.environment_invalid", "the environment Dockerfile has no FROM")
+    for m in froms:
+        if re.search(rf"\bAS[ \t]+({ENV_STAGE}|{AGENT_CONTEXT})$", m["rest"], re.I):
+            raise AppError(
+                "agent.environment_invalid",
+                f"the environment Dockerfile must not name a stage {ENV_STAGE} or {AGENT_CONTEXT}",
+            )
+    last = froms[-1]
+    named = f"{last['head']}{_AS.sub('', last['rest'])} AS {ENV_STAGE}"
+    merged = environment[: last.start()] + named + environment[last.end() :]
+    return merged.rstrip("\n") + "\n\n" + agent
+
+
+def _stage_environment(agent: dict[str, Any], t: dict[str, Any], dest: Path) -> None:
+    """The template's own environment, or the uploaded Harbor dataset's (checked against the
+    digest recorded when the Agent was created)."""
+    ds_id = agent["config"].get("environment_dataset_id")
+    if not ds_id:
+        _copy_overlay(template_dir(agent["template_id"]) / t["environment"]["dir"], dest)
+        return
+    from ..core.db import session_scope
+    from ..models import Dataset
+    from .harbor import tree_digest
+
+    with session_scope() as s:
+        d = s.get(Dataset, ds_id)
+        env = dict(d.environment or {}) if d else {}
+        region = d.region if d else None
+    if not env.get("s3_uri") or not region:
+        raise AppError("agent.environment_dataset_invalid", f"dataset {ds_id} has no environment")
+    bucket, _, prefix = env["s3_uri"].removeprefix("s3://").partition("/")
+    s3 = aws.client("s3", region)
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            rel = obj["Key"][len(prefix) :]
+            if not rel or rel.endswith("/"):
+                continue
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            s3.download_file(bucket, obj["Key"], str(target))
+    want = agent["config"].get("environment_digest")
+    if tree_digest(dest) != want:
+        raise AppError(
+            "agent.environment_changed",
+            f"dataset {ds_id}'s environment is not the one this Agent was created for",
+        )
+
+
 def prepare_context(agent: dict[str, Any]) -> Path:
     ctx = build_dir(agent["id"]) / "context"
-    if ctx.exists():
-        shutil.rmtree(ctx)
+    env_dir = environment_dir(agent["id"])
+    for d in (ctx, env_dir):
+        if d.exists():
+            shutil.rmtree(d)
     ctx.mkdir(parents=True)
     if agent["source"] == "template":
         t = get_template(agent["template_id"])
@@ -159,6 +226,14 @@ def prepare_context(agent: dict[str, Any]) -> Path:
             _copy_overlay(template_dir(agent["template_id"]) / "agent", ctx)
             params = resolve_params(agent["template_id"], agent["config"].get("params"))
             (ctx / "tp_config.json").write_text(json.dumps(params, indent=2))
+            if t.get("environment"):
+                env_dir.mkdir(parents=True)
+                _stage_environment(agent, t, env_dir)
+                (ctx / "Dockerfile").write_text(
+                    merge_dockerfiles(
+                        (env_dir / "Dockerfile").read_text(), (ctx / "Dockerfile").read_text()
+                    )
+                )
         toolkit_wheel(ctx, private)
     return ctx
 
@@ -291,15 +366,39 @@ def _run(
     return "".join(out_lines)
 
 
-def docker_build(ctx: Path, tag: str, log) -> None:
+def docker_build(ctx: Path, tag: str, log, environment: Path | None = None) -> None:
+    """Build the Agent folder; with an `environment`, that is the main build context (its
+    Dockerfile's COPY paths stay valid) and the Agent folder is the named context tp_agent."""
     if not shutil.which("docker"):
         raise AppError("agent.no_docker", "docker is required to build agent images")
-    _run(
-        ["docker", "buildx", "build", "--platform", "linux/arm64", "--load", "-t", tag, "."],
-        log,
-        cwd=ctx,
-        timeout=3600,
-    )
+    cmd = ["docker", "buildx", "build", "--platform", "linux/arm64", "--load", "-t", tag]
+    if environment is not None:
+        cmd += [
+            "-f",
+            str(ctx / "Dockerfile"),
+            "--build-context",
+            f"{AGENT_CONTEXT}={ctx}",
+            str(environment),
+        ]
+    else:
+        cmd.append(".")
+        _run(cmd, log, cwd=ctx, timeout=3600)
+        return
+    try:
+        _run(cmd, log, cwd=ctx, timeout=3600)
+    except AppError as e:
+        if e.code != "agent.command_failed":
+            raise
+        tail = str(e.detail or "")
+        # the Agent layer's own checks say what the environment lacks
+        # (buildx prints a step's output as "#13 0.21 TuningPad: ...", after echoing the RUN)
+        found = [m[1] for ln in tail.splitlines() if (m := _CHECK_OUTPUT.match(ln.strip()))]
+        reason = found[-1] if found else None
+        raise AppError(
+            "agent.environment_build_failed",
+            reason or "the Task environment did not build for linux/arm64; see the build log",
+            detail=tail,
+        ) from e
 
 
 def ecr_login(region: str, log) -> str:

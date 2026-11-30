@@ -116,6 +116,9 @@ class Dataset(Base, TimestampMixin):
     has_prompt_column: Mapped[bool] = mapped_column(default=False)
     sample: Mapped[list] = mapped_column(JSON, default=list)
     stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    # uploaded Harbor Tasks: the shared Task environment an Agent builds
+    # {s3_uri, digest, docker_image, generated}; None for every other dataset
+    environment: Mapped[dict | None] = mapped_column(JSON, default=None)
 
 
 class Run(Base, TimestampMixin):

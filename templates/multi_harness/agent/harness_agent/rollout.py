@@ -186,7 +186,8 @@ def run_rollout(
     task = tomllib.loads(read(f"{task_uri}task.toml").decode())
 
     _clear(paths.workdir, paths.inputs, paths.tests, paths.logs)
-    fetch_tree(payload["input_uri"], paths.inputs)
+    if payload.get("input_uri"):  # uploaded Harbor Tasks may have no input files
+        fetch_tree(payload["input_uri"], paths.inputs)
 
     smoke = bool(config.get("smoke"))
     launch = harness.build(

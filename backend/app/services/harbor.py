@@ -10,13 +10,27 @@ and shared by many Tasks. Each prefix is stored once per TuningPad dataset:
 
     s3://<bucket>/datasets/<id>/smoldataenvs/tasks/<task>/{instruction.md,task.toml,tests/}
     s3://<bucket>/datasets/<id>/smoldataenvs/inputs/<prefix>/...
+
+An uploaded Task set (a .zip or .tar.gz of Harbor Task directories) brings its own
+environment: a top-level `environment/` directory, the `environment/` every Task carries
+(identical across Tasks), or else just the shared `docker_image`. It is stored once and an
+Agent built for the dataset builds it for arm64 (docs/adr/0001). A Task's optional `input/`
+directory becomes its input files (/home/user/input in the Agent):
+
+    s3://<bucket>/datasets/<id>/harbor/environment/{Dockerfile,...}
+    s3://<bucket>/datasets/<id>/harbor/tasks/<split>/<task>/{instruction.md,task.toml,tests/}
+    s3://<bucket>/datasets/<id>/harbor/inputs/<split>/<task>/...
 """
 
 from __future__ import annotations
 
+import hashlib
 import random
+import shutil
+import tarfile
 import tempfile
 import tomllib
+import zipfile
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
@@ -329,4 +343,228 @@ def smoldataenvs_rows(
             log(f"{SMOL_SPLIT[repo]}: {len(rows)} tasks staged")
     val_ids = {r["task_dir"] for r in _stratified(sel["tasks"][SMOL_TEST], VAL_TASKS, opts.seed)}
     out["val"] = [r for r in out["test"] if r["payload"]["task_id"] in val_ids]
+    return out
+
+
+# ---------------- uploaded Harbor Task sets ----------------
+
+HARBOR = "harbor"  # S3 namespace of uploaded Task sets
+ENVIRONMENT_DIR = "environment"
+INPUT_DIR = "input"
+LAYOUT_DIRS = ("train", "test", ENVIRONMENT_DIR)  # meaningful at an upload's top level
+MAX_EXTRACT_BYTES = 4 * 1024**3
+MAX_ENVIRONMENT_BYTES = 200 * 1024**2  # becomes the Agent's docker build context
+MAX_TASKS = 20000
+UPLOAD_VAL_TASKS = VAL_TASKS
+
+
+def extract_archive(archive: Path, dest: Path, max_bytes: int = MAX_EXTRACT_BYTES) -> None:
+    """Unpack a .zip / .tar(.gz) upload. Links, absolute paths and `..` are refused, and
+    the unpacked size is capped, so nothing lands outside `dest`."""
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+
+    def target(name: str) -> Path:
+        out = (dest / name).resolve()
+        if name.startswith("/") or not out.is_relative_to(root):
+            raise AppError("dataset.harbor_bad_archive", f"unsafe path in archive: {name}")
+        return out
+
+    total = 0
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                target(info.filename)
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise AppError(
+                        "dataset.harbor_bad_archive", f"link in archive: {info.filename}"
+                    )
+                total += info.file_size
+                if total > max_bytes:
+                    raise AppError("dataset.harbor_bad_archive", "archive unpacks to too much data")
+            z.extractall(dest)
+        return
+    try:
+        tf = tarfile.open(archive)
+    except tarfile.TarError as e:
+        raise AppError("dataset.harbor_bad_archive", "upload a .zip or .tar.gz archive") from e
+    with tf:
+        members = tf.getmembers()
+        for m in members:
+            target(m.name)
+            if not (m.isfile() or m.isdir()):
+                raise AppError("dataset.harbor_bad_archive", f"link or device in archive: {m.name}")
+            total += m.size
+            if total > max_bytes:
+                raise AppError("dataset.harbor_bad_archive", "archive unpacks to too much data")
+        tf.extractall(dest, members=members, filter="data")
+
+
+def _content_root(root: Path) -> Path:
+    """Archives often wrap everything in one folder: look inside it."""
+    entries = [p for p in root.iterdir() if not p.name.startswith((".", "__MACOSX"))]
+    only = entries[0] if len(entries) == 1 and entries[0].is_dir() else None
+    if only and only.name not in LAYOUT_DIRS and not (only / "task.toml").exists():
+        return _content_root(only)
+    return root
+
+
+def _task_dirs(root: Path) -> list[Path]:
+    """Directories holding a task.toml, not nested inside another Task."""
+    found = sorted(p.parent for p in root.rglob("task.toml") if p.is_file())
+    out: list[Path] = []
+    for d in found:
+        if not any(d.is_relative_to(t) for t in out):
+            out.append(d)
+    return out
+
+
+def tree_digest(root: Path) -> str:
+    """sha256 over the relative paths and bytes of every file under `root`."""
+    h = hashlib.sha256()
+    for f in sorted(p for p in root.rglob("*") if p.is_file()):
+        h.update(f.relative_to(root).as_posix().encode() + b"\0")
+        h.update(hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def _tree_bytes(root: Path) -> int:
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+
+
+def harbor_layout(root: Path) -> dict[str, Any]:
+    """{"splits": {split: [task dir]}, "environment": dir | None} of an unpacked upload:
+    `train/` and `test/` folders, else every Task is a training Task."""
+    root = _content_root(root)
+    splits: dict[str, list[Path]] = {}
+    for split in ("train", "test"):
+        if (root / split).is_dir() and (dirs := _task_dirs(root / split)):
+            splits[split] = dirs
+    if not splits:
+        splits = {"train": _task_dirs(root)}
+    if not splits.get("train"):
+        raise AppError("dataset.harbor_no_tasks", "no training Tasks (directories with task.toml)")
+    n = sum(len(v) for v in splits.values())
+    if n > MAX_TASKS:
+        raise AppError("dataset.harbor_too_many", f"{n} Tasks; the limit is {MAX_TASKS}")
+    for split, dirs in splits.items():
+        names = [d.name for d in dirs]
+        if len(set(names)) != len(names):
+            raise AppError("dataset.harbor_invalid_task", f"{split}: Task names must be unique")
+        for d in dirs:
+            if not (d / "tests" / "test.sh").is_file():
+                raise AppError(
+                    "dataset.harbor_invalid_task", f"{d.name}: tests/test.sh (the Verifier) missing"
+                )
+    return {"splits": splits, "environment": _environment_dir(root, splits)}
+
+
+def _environment_dir(root: Path, splits: dict[str, list[Path]]) -> Path | None:
+    top = root / ENVIRONMENT_DIR
+    if (top / "Dockerfile").is_file():
+        return top
+    envs = [d / ENVIRONMENT_DIR for dirs in splits.values() for d in dirs]
+    with_files = [e for e in envs if (e / "Dockerfile").is_file()]
+    if not with_files:
+        return None
+    if len(with_files) != len(envs) or len({tree_digest(e) for e in with_files}) != 1:
+        raise AppError(
+            "dataset.harbor_mixed_environments",
+            "Tasks must share one environment: their environment/ directories differ",
+        )
+    return with_files[0]
+
+
+def _shared_image(tasks: list[dict[str, Any]], has_dockerfile: bool) -> str | None:
+    """With an environment Dockerfile a Task may leave docker_image out; all that name one
+    must still name the same image."""
+    if not has_dockerfile:
+        return require_shared_image(tasks)
+    images = {t["docker_image"] for t in tasks} - {None}
+    if len(images) > 1:
+        return require_shared_image(tasks)
+    return images.pop() if images else None
+
+
+def harbor_upload_rows(
+    dataset_id: str,
+    region: str,
+    bucket: str,
+    log: Callable[[str], Any],
+    archive: Path,
+    val_fraction: float = 0.1,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Unpack, check and stage an uploaded Task set; return payload rows per split (train,
+    val, and test when the archive has one) and the environment record. Idempotent: a
+    re-run uploads only what is missing."""
+    base = f"datasets/{dataset_id}/{HARBOR}"
+    s3 = aws.client("s3", region)
+    with tempfile.TemporaryDirectory(prefix="harbor-") as tmp:
+        unpacked = Path(tmp) / "x"
+        extract_archive(archive, unpacked)
+        layout = harbor_layout(unpacked)
+        env_dir: Path | None = layout["environment"]
+        tasks = {
+            split: [(read_task(d), d) for d in dirs] for split, dirs in layout["splits"].items()
+        }
+        image = _shared_image(
+            [t for items in tasks.values() for t, _ in items], env_dir is not None
+        )
+        staged_env = Path(tmp) / ENVIRONMENT_DIR
+        if env_dir is not None:
+            if _tree_bytes(env_dir) > MAX_ENVIRONMENT_BYTES:
+                raise AppError(
+                    "dataset.harbor_environment_too_large",
+                    f"environment/ is larger than {MAX_ENVIRONMENT_BYTES // 1024**2} MB",
+                )
+            shutil.copytree(env_dir, staged_env, symlinks=False)
+        else:
+            staged_env.mkdir()
+            (staged_env / "Dockerfile").write_text(f"FROM {image}\n")
+        environment = {
+            "s3_uri": f"s3://{bucket}/{base}/{ENVIRONMENT_DIR}/",
+            "digest": tree_digest(staged_env),
+            "docker_image": image,
+            "generated": env_dir is None,
+        }
+        _upload_tree(s3, staged_env, bucket, f"{base}/{ENVIRONMENT_DIR}/")
+        log(
+            "environment: "
+            + (f"FROM {image} (no environment/ Dockerfile)" if env_dir is None else "Dockerfile")
+        )
+
+        out: dict[str, Any] = {"environment": environment}
+        for split, items in tasks.items():
+            rows = []
+            for task, task_dir in items:
+                key = f"{base}/tasks/{split}/{task['name']}/"
+                for sub in ("instruction.md", "task.toml"):
+                    _upload_one(s3, task_dir / sub, bucket, f"{key}{sub}")
+                _upload_tree(s3, task_dir / "tests", bucket, f"{key}tests/")
+                payload = {"task_id": task["name"], "task_uri": f"s3://{bucket}/{key}"}
+                inputs = task_dir / INPUT_DIR
+                if inputs.is_dir() and any(p.is_file() for p in inputs.rglob("*")):
+                    prefix = f"{base}/inputs/{split}/{task['name']}/"
+                    _upload_tree(s3, inputs, bucket, prefix)
+                    payload["input_uri"] = f"s3://{bucket}/{prefix}"
+                rows.append(
+                    {
+                        "payload": payload,
+                        "prompt": [{"role": "user", "content": task["instruction"]}],
+                    }
+                )
+            out[split] = rows
+            log(f"{split}: {len(rows)} tasks staged")
+    rng = random.Random(seed)
+    if "test" in out:
+        out["val"] = sorted(
+            rng.sample(out["test"], min(UPLOAD_VAL_TASKS, len(out["test"]))),
+            key=lambda r: r["payload"]["task_id"],
+        )
+    elif val_fraction > 0 and len(out["train"]) > 1:
+        rows = list(out["train"])
+        rng.shuffle(rows)
+        n = min(len(rows) - 1, max(1, round(len(rows) * val_fraction)))
+        out["val"], out["train"] = rows[:n], rows[n:]
     return out

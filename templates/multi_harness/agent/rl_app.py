@@ -1,6 +1,6 @@
 """multi_harness Agent entrypoint (toolkit v0.2 contract).
 
-payload: task_id, task_uri, input_uri, optional harness, and `_config` (base_url, model_id,
+payload: task_id, task_uri, optional input_uri and harness, and `_config` (base_url, model_id,
 api_key = the gateway session id). Returns {"reward": float | None, ...}; None means the
 Verifier produced no result, which the trainer treats as unscorable rather than wrong.
 """
