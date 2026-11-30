@@ -34,6 +34,29 @@ def test_merge_resources(params_b, group):
     assert svc.merge_resources(params_b, "gpu")[0] == group
 
 
+def test_megatron_checkpoints_merge_with_one_gpu():
+    """verl's Megatron converter calls torch.cuda.set_device: on the system node the merge
+    failed with "Found no NVIDIA driver" (ex-00aed37820)."""
+    assert svc.merge_resources(4.66, "ec2-p5-spot", "megatron") == ("ec2-p5-spot", 24, True)
+    j = svc.merge_job(
+        export_id="ex-2",
+        run_id="run-2",
+        step=5,
+        backend="megatron",
+        image="img",
+        bucket="b",
+        group="ec2-p5-spot",
+        region="us-east-1",
+        mem_gib=24,
+        node_selector={"tuningpad.io/pool": "ec2-p5-spot"},
+        gpu=True,
+    )
+    c = j["spec"]["template"]["spec"]["containers"][0]
+    assert c["resources"]["limits"] == {"nvidia.com/gpu": 1}
+    assert all(e["name"] != "NVIDIA_VISIBLE_DEVICES" for e in c["env"])
+    assert j["spec"]["template"]["spec"]["nodeSelector"] == {"tuningpad.io/pool": "ec2-p5-spot"}
+
+
 def test_vllm_manifests_internal_nlb_with_api_key():
     dep, service = svc.vllm_manifests(
         endpoint_id="ep-1",

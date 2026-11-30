@@ -59,7 +59,9 @@ def stage_merge(ctx: StageContext) -> None:
     from ..catalog import models
 
     params_b = models.check_model(run["model_id"]).params_b
-    group, mem = svc.merge_resources(params_b, run["compute"]["instance_group"])
+    group, mem, gpu = svc.merge_resources(
+        params_b, run["compute"]["instance_group"], run["spec"]["plan"]["profile"]
+    )
     from ..services import pools
 
     provider = (
@@ -76,6 +78,7 @@ def stage_merge(ctx: StageContext) -> None:
         region=c["region"],
         mem_gib=mem,
         node_selector=pools.node_selector(provider, group),
+        gpu=gpu,
     )
     name = job["metadata"]["name"]
     if not kube.get(c["region"], c["eks_name"], "batch/v1", "Job", name):

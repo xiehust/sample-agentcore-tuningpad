@@ -31,7 +31,10 @@ def merge_job(
     region: str,
     mem_gib: int,
     node_selector: dict[str, str] | None = None,
+    gpu: bool = False,
 ) -> dict[str, Any]:
+    """`gpu`: the merge needs one GPU (verl's Megatron converter initialises CUDA);
+    otherwise it is CPU-only."""
     src = f"{FSX_MOUNT}/runs/{run_id}/ckpt/global_step_{step}/actor"
     dst = export_dir(export_id)
     script = (
@@ -68,12 +71,19 @@ def merge_job(
                             "env": [
                                 {"name": "AWS_REGION", "value": region},
                                 {"name": "AWS_DEFAULT_REGION", "value": region},
-                                # the merge is CPU-only; the CUDA base image sets
+                                # a CPU-only merge: the CUDA base image sets
                                 # NVIDIA_VISIBLE_DEVICES=all, which makes the NVIDIA runtime
                                 # fail the container on a GPU-less node (system group)
-                                {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"},
+                                *(
+                                    []
+                                    if gpu
+                                    else [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"}]
+                                ),
                             ],
-                            "resources": {"requests": {"cpu": "2", "memory": f"{mem_gib}Gi"}},
+                            "resources": {
+                                "requests": {"cpu": "2", "memory": f"{mem_gib}Gi"},
+                                **({"limits": {"nvidia.com/gpu": 1}} if gpu else {}),
+                            },
                             "volumeMounts": [{"name": "fsx", "mountPath": FSX_MOUNT}],
                         }
                     ],
@@ -84,12 +94,18 @@ def merge_job(
     }
 
 
-def merge_resources(params_b: float | None, gpu_group: str) -> tuple[str, int]:
-    """Small models merge on the CPU system node; big ones need GPU-node RAM."""
+def merge_resources(
+    params_b: float | None, gpu_group: str, backend: str = "fsdp"
+) -> tuple[str, int, bool]:
+    """(group, host RAM GiB, needs a GPU). Small FSDP models merge on the CPU system node,
+    big ones in GPU-node RAM; Megatron checkpoints merge with one GPU of the run's pool,
+    since verl's Megatron converter initialises CUDA (it fails on the system node)."""
     need = int((params_b or 8) * 4) + 6  # fp32 consolidation of the shards in host RAM
+    if backend == "megatron":
+        return gpu_group, min(need, 1500), True
     if need <= 26:  # system node: ml.m5.2xlarge, 32 GiB
-        return "system", need
-    return gpu_group, min(need, 1500)
+        return "system", need, False
+    return gpu_group, min(need, 1500), False
 
 
 def api_key() -> str:
