@@ -563,6 +563,7 @@ def test_codex_runs_against_the_gateways_responses_route():
     # nothing but the gateway: no web search, update check, analytics or history
     assert o["web_search"] == '"disabled"' and o["check_for_update_on_startup"] == "false"
     assert o["analytics.enabled"] == "false" and o["history.persistence"] == '"none"'
+    assert o["features.multi_agent"] == "false"  # no namespace tool (Bedrock rejects it)
     assert launch.env[codex.KEY_ENV] == "sid-123"  # the gateway session id
     assert not any(k.startswith("AWS_") for k in launch.env)
 

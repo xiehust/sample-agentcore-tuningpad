@@ -3,8 +3,8 @@
 Codex's custom model providers speak only the OpenAI Responses API, so the gateway's
 /v1/responses route (toolkit ResponsesAdapter) serves it; the API key is the gateway
 session id. All settings are `-c` overrides, so Codex keeps its own writable CODEX_HOME
-in the Harness's HOME. Web search, update checks, analytics and history are off: a
-rollout reaches nothing but the gateway. Codex has no turn limit flag: the gateway's cap
+in the Harness's HOME. Web search, update checks, analytics, history and subagents are
+off: a rollout reaches nothing but the gateway. Codex has no turn limit flag: the gateway's cap
 applies. Its own sandbox is bypassed: the Harness already runs as its own user in a
 discarded microVM.
 
@@ -58,6 +58,9 @@ def build(prompt: str, config: dict, *, region: str, max_turns: int, smoke_model
         "analytics.enabled": "false",
         "feedback.enabled": "false",
         "history.persistence": '"none"',
+        # subagent tools come as a `namespace` tool, which Bedrock's Responses API rejects
+        # and the rollout gateway does not offer to the policy
+        "features.multi_agent": "false",
     }
     cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check"]
     cmd += ["--dangerously-bypass-approvals-and-sandbox"]
