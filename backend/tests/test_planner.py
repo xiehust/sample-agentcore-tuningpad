@@ -62,3 +62,33 @@ def test_bigger_gpus_keep_full_finetune():
 def test_invalid_nodes():
     with pytest.raises(ValueError):
         plan(params_b=1, spec=CATALOG["p5.4xlarge"], nodes=0)
+
+
+def test_long_context_splits_large_vocabulary_logits():
+    """Qwen3.5-4B (248k vocabulary) at 128k ran out of memory at TP1 x CP2 and trained at
+    TP2 x CP4; the verified Qwen3.6-27B layout (TP4 x CP2) is already within budget."""
+    from app.catalog.instances import CATALOG
+
+    p5 = CATALOG["p5.48xlarge"]
+    small = plan(params_b=4.66, spec=p5, max_model_len=131072, prefer="megatron", vocab_size=248320)
+    assert (small.tp, small.cp, small.rollout_tp) == (2, 4, 1)
+    assert any("TP2 x CP4" in r for r in small.reasons) and not small.warnings
+    big = plan(params_b=27.8, spec=p5, max_model_len=131072, vocab_size=248320)
+    assert (big.profile, big.tp, big.cp) == ("megatron", 4, 2)
+    # unknown vocabulary or short context: unchanged
+    assert (plan(params_b=4.66, spec=p5, max_model_len=131072, prefer="megatron").cp) == 2
+    short = plan(params_b=4.66, spec=p5, max_model_len=32768, prefer="megatron", vocab_size=248320)
+    assert (short.tp, short.cp) == (1, 1)
+
+
+def test_fsdp_long_context_warns_about_logits():
+    from app.catalog.instances import CATALOG
+
+    p = plan(
+        params_b=4.66,
+        spec=CATALOG["p5.48xlarge"],
+        max_model_len=65536,
+        prefer="fsdp",
+        vocab_size=248320,
+    )
+    assert p.profile == "fsdp" and any("FSDP keeps whole sequences" in w for w in p.warnings)

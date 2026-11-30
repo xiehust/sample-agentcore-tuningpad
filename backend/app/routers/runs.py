@@ -131,6 +131,7 @@ def _validate(body: CreateRun) -> dict[str, Any]:
         nodes=body.compute.nodes,
         max_model_len=params["max_model_len"],
         is_moe=m.is_moe,
+        vocab_size=m.vocab_size,
         prefer=body.prefer,
         tuning=body.tuning,
     ).to_dict()  # type: ignore[arg-type]

@@ -49,6 +49,7 @@ def make_plan(body: PlanBody):
         nodes=body.nodes,
         max_model_len=body.max_model_len,
         is_moe=m.is_moe,
+        vocab_size=m.vocab_size,
         prefer=body.prefer,
         tuning=body.tuning,  # type: ignore[arg-type]
     )

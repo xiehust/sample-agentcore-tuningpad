@@ -964,7 +964,11 @@ def mode_request(run_env, monkeypatch):
         rr.models,
         "check_model",
         lambda mid: SimpleNamespace(
-            compatible=True, params_b=2.27, is_moe=False, to_dict=lambda: {"model_id": mid}
+            compatible=True,
+            params_b=2.27,
+            is_moe=False,
+            vocab_size=248320,
+            to_dict=lambda: {"model_id": mid},
         ),
     )
     # Keep actual Run/Job persistence, but no pipeline work in API contract tests.
@@ -1560,17 +1564,20 @@ def test_preview_and_run_spec_show_the_effective_agent_loop(client, mode_request
     assert load_run(created["id"])["spec"]["agent_loop"] == loop
 
 
-def test_claude_code_preset_plans_fsdp_lora():
+def test_claude_code_preset_plans_the_layout_that_ran():
+    """run-ae9e2df439: thinking at 128k trained on Megatron LoRA TP2 x CP4; TP1 x CP2 ran
+    out of memory on the logits of Qwen3.5's 248k-token vocabulary."""
     from app.catalog.instances import CATALOG
     from app.planner import plan
     from app.templates_lib import get_template
 
     t = get_template("multi_harness")
-    preset = next(p for p in t["presets"] if p["id"] == "qwen35-4b-fsdp-lora-claude-code")
+    preset = next(p for p in t["presets"] if p["id"] == PRESET)
     assert set(preset["label"]) == {"en", "zh-CN"}
     assert "not verified" in preset["label"]["en"] and "未验证" in preset["label"]["zh-CN"]
-    assert (preset["prefer"], preset["tuning"]) == ("fsdp", "lora")
+    assert (preset["prefer"], preset["tuning"]) == ("megatron", "lora")
     params = rt.merge_params(preset["params"])
+    assert params["enable_thinking"] is True and params["max_model_len"] == 131072
     p = plan(
         params_b=4.66,  # Qwen3.5-4B
         spec=CATALOG[preset["instance_type"]],
@@ -1578,9 +1585,13 @@ def test_claude_code_preset_plans_fsdp_lora():
         max_model_len=params["max_model_len"],
         prefer=preset["prefer"],
         tuning=preset["tuning"],
+        vocab_size=248320,
     )
-    assert p.strategy == "fsdp_lora"
-    assert p.world_size == 8
+    assert (p.strategy, p.tp, p.cp, p.rollout_tp) == ("megatron_lora", 2, 4, 1)
+    assert p.world_size == 8 and not p.warnings
+
+
+PRESET = "qwen35-4b-megatron-lora-claude-code-thinking-128k"
 
 
 def test_the_rayjob_runs_the_rollout_settings_the_run_stored(run_env):
@@ -1615,11 +1626,7 @@ def test_tree_changes_the_rendered_agent_loop():
 def test_claude_code_preset_previews_with_a_cost_estimate(client, mode_request):
     from app.templates_lib import get_template
 
-    preset = next(
-        p
-        for p in get_template("multi_harness")["presets"]
-        if p["id"] == "qwen35-4b-fsdp-lora-claude-code"
-    )
+    preset = next(p for p in get_template("multi_harness")["presets"] if p["id"] == PRESET)
     mode_request |= {
         "params": preset["params"],
         "prefer": preset["prefer"],
@@ -1630,7 +1637,7 @@ def test_claude_code_preset_previews_with_a_cost_estimate(client, mode_request):
     assert d.status_code == 200, d.text
     est = d.json()["estimate"]
     assert est["hourly_usd"] > 0 and est["max_cost_usd"] > 0
-    assert d.json()["plan"]["strategy"] == "fsdp_lora"
+    assert d.json()["plan"]["strategy"] == "megatron_lora"
 
 
 # ---------------- Harness assignment (#9) ----------------

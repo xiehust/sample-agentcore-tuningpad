@@ -51,6 +51,7 @@ class ModelCheck:
     active_params_b: float | None
     max_position_embeddings: int | None
     architectures: list[str] = field(default_factory=list)
+    vocab_size: int | None = None  # sizes the per-GPU logits (planner)
     multimodal: bool = False
     gated: bool = False
     tool_call_parser: str | None = None
@@ -187,6 +188,7 @@ def check_model(model_id: str, *, hf_token: str | None = None, refresh: bool = F
         active_params_b=_estimate_active(params, experts, per_tok) if is_moe else None,
         max_position_embeddings=t.get("max_position_embeddings"),
         architectures=list(cfg.get("architectures") or []),
+        vocab_size=t.get("vocab_size") or cfg.get("vocab_size"),
         multimodal="text_config" in cfg or "vision_config" in cfg,
         gated=gated,
         tool_call_parser=parsers.get("tool_call_parser"),

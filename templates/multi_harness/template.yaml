@@ -57,13 +57,16 @@ agent_loop:
   reward_extra_info_defaults: {correct: 0.0, tool_calls: 0.0}
 smoke_payloads: []             # filled from the generated dataset (first two val rows)
 # The toolkit caps a session's whole context at max_response_length (prompt overflow moves
-# into the response region), so 65536 is the real per-rollout context budget here.
+# into the response region), so max_response_length is the real per-rollout context budget.
+# Thinking at 128k needs Megatron: the planner picks TP2 x CP4 for the 248k-token vocabulary
+# (FSDP and TP1 x CP2 ran out of memory). Ran on AWS as run-ae9e2df439: 20 steps, 4.5 h on one
+# p5.48xlarge Spot; Claude Code validation correct 0.59 -> 0.68 at step 15.
 presets:
-  - id: qwen35-4b-fsdp-lora-claude-code
-    label: {en: "Qwen3.5-4B · 8×H100 · FSDP LoRA · Claude Code (not verified)", zh-CN: "Qwen3.5-4B · 8×H100 · FSDP LoRA · Claude Code（未验证）"}
+  - id: qwen35-4b-megatron-lora-claude-code-thinking-128k
+    label: {en: "Qwen3.5-4B · 8×H100 · Megatron LoRA · thinking, 128k · Claude Code (ran on AWS, not verified)", zh-CN: "Qwen3.5-4B · 8×H100 · Megatron LoRA · 思考模式 128k · Claude Code（已在 AWS 跑通，未验证）"}
     model_id: Qwen/Qwen3.5-4B
     instance_type: p5.48xlarge
     nodes: 1
-    prefer: fsdp
+    prefer: megatron
     tuning: lora
-    params: {train_batch_size: 16, rollout_n: 8, lr: 2.0e-5, total_epochs: 1, max_model_len: 65536, max_prompt_length: 32768, max_response_length: 65536, kl_loss_coef: 0.001, save_freq: 10, test_freq: 10, val_n: 1, gpu_memory_utilization: 0.5, enable_thinking: false}
+    params: {train_batch_size: 16, rollout_n: 8, lr: 2.0e-5, total_training_steps: 20, max_model_len: 131072, max_prompt_length: 32768, max_response_length: 131072, max_tokens_per_turn: 16384, kl_loss_coef: 0.001, save_freq: 5, test_freq: 5, val_n: 1, gpu_memory_utilization: 0.5, enable_thinking: true}

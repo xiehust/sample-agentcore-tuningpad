@@ -26,6 +26,10 @@ Strategy = Literal["fsdp_full", "fsdp_lora", "megatron_lora", "megatron_full"]
 
 LONG_CONTEXT = 65536
 MEGATRON_PARAMS_B = 20.0
+# Logits elements per GPU (sequence shard x vocabulary shard) of the largest verified
+# long-context layout: Qwen3.6-27B at 128k, TP4 x CP2 (OfficeBench); Qwen3.5-4B at 128k
+# ran TP2 x CP4 on the same budget, and ran out of memory at TP1 x CP2 (4x this).
+LOGITS_BUDGET = (131072 // 2) * (248320 // 4)
 
 
 @dataclass
@@ -69,6 +73,7 @@ def plan(
     is_moe: bool = False,
     prefer: Literal["auto", "fsdp", "megatron"] = "auto",
     tuning: Literal["auto", "full", "lora"] = "auto",
+    vocab_size: int | None = None,
 ) -> Plan:
     if nodes < 1:
         raise ValueError("nodes must be >= 1")
@@ -139,9 +144,24 @@ def plan(
         if params_b >= MEGATRON_PARAMS_B:
             tp = max(tp, min(4, gpus))  # verified: 27B / 30B-A3B ran TP4
         cp = 2 if max_model_len >= LONG_CONTEXT and gpus // tp >= 2 else 1
+        rollout_tp = max(rollout_tp, tp)
+        # Long sequences x a large vocabulary: split the logits further (the smaller of TP
+        # and CP doubles, CP first on a tie) until a GPU's share fits the verified budget.
+        # Rollout TP stays: vLLM holds the KV cache, not training logits.
+        if vocab_size and max_model_len >= LONG_CONTEXT:
+            start = (tp, cp)
+            while (max_model_len // cp) * (vocab_size // tp) > LOGITS_BUDGET and tp * cp < gpus:
+                if tp < cp:
+                    tp *= 2
+                else:
+                    cp *= 2
+            if (tp, cp) != start:
+                reasons.append(
+                    f"TP{tp} x CP{cp}: logits of a {max_model_len // 1024}k sequence over "
+                    f"a {vocab_size}-token vocabulary"
+                )
         if is_moe:
             ep = max(1, min(gpus // tp, 8))
-        rollout_tp = max(rollout_tp, tp)
 
     # --- memory knobs ---
     state = lora_state if lora else full_state
@@ -158,6 +178,16 @@ def plan(
 
     if tp > gpus:
         warnings.append(f"tensor parallel {tp} exceeds GPUs per node ({gpus})")
+    if vocab_size and max_model_len >= LONG_CONTEXT:
+        share = (max_model_len // cp) * (vocab_size // tp)
+        if share > LOGITS_BUDGET:
+            where = "FSDP keeps whole sequences on one GPU" if profile == "fsdp" else "TP x CP"
+            warnings.append(
+                f"{where}: logits of a {max_model_len // 1024}k sequence need "
+                f"~{share * 2 / gib:.0f} GiB per GPU (bf16); verified long-context runs keep "
+                f"it near {LOGITS_BUDGET * 2 / gib:.0f} GiB and 4x that ran out of memory. "
+                "Use Megatron, more GPUs or a shorter max_model_len"
+            )
     if spec.gpus == 1 and profile == "megatron":
         warnings.append("Megatron on a single GPU is not supported by the verified recipes")
 
