@@ -57,6 +57,32 @@ def test_megatron_checkpoints_merge_with_one_gpu():
     assert j["spec"]["template"]["spec"]["nodeSelector"] == {"tuningpad.io/pool": "ec2-p5-spot"}
 
 
+def test_megatron_lora_exports_merge_the_peft_adapter_on_cpu():
+    """A Megatron LoRA dist_ckpt holds only adapter shards (verl's merger: KeyError on the
+    base weights); the checkpoint's HuggingFace PEFT adapter is merged instead (#12 step 5)."""
+    assert svc.merge_resources(4.66, "ec2-p5-spot", "megatron", lora=True) == ("system", 24, False)
+    j = svc.merge_job(
+        export_id="ex-3",
+        run_id="run-3",
+        step=5,
+        backend="megatron",
+        image="img",
+        bucket="b",
+        group="system",
+        region="us-east-1",
+        mem_gib=24,
+        peft_base="Qwen/Qwen3.5-4B",
+    )
+    c = j["spec"]["template"]["spec"]["containers"][0]
+    script = c["command"][2]
+    assert "verl.model_merger" not in script
+    assert "/fsx/runs/run-3/ckpt/global_step_5/actor/model/huggingface/adapter" in script
+    assert "python /tmp/peft_merge.py /fsx/runs/run-3/ckpt/global_step_5/actor" in script
+    assert "/fsx/exports/ex-3 Qwen/Qwen3.5-4B" in script and "merge_and_unload" in script
+    assert "s3://b/exports/ex-3/" in script
+    assert {"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"} in c["env"]
+
+
 def test_vllm_manifests_internal_nlb_with_api_key():
     dep, service = svc.vllm_manifests(
         endpoint_id="ep-1",

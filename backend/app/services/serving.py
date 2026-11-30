@@ -19,6 +19,31 @@ def export_dir(export_id: str) -> str:
     return f"{FSX_MOUNT}/exports/{export_id}"
 
 
+# Merges a LoRA run's HuggingFace PEFT adapter (written next to Megatron's adapter-only
+# dist_ckpt, which verl's Megatron merger cannot load) into the base model, on CPU.
+PEFT_MERGE = """
+import os, shutil, sys
+import torch
+from peft import PeftModel
+from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText
+
+ckpt, dst, base = sys.argv[1], sys.argv[2], sys.argv[3]
+hf = os.path.join(ckpt, "model", "huggingface")
+cfg = AutoConfig.from_pretrained(hf)
+multimodal = getattr(cfg, "vision_config", None) is not None
+cls = AutoModelForImageTextToText if multimodal else AutoModelForCausalLM
+model = PeftModel.from_pretrained(
+    cls.from_pretrained(base, dtype=torch.bfloat16), os.path.join(hf, "adapter")
+)
+os.makedirs(dst, exist_ok=True)
+model.merge_and_unload().save_pretrained(dst, safe_serialization=True)
+for name in os.listdir(hf):  # tokenizer, chat template, processor config
+    if os.path.isfile(os.path.join(hf, name)) and name != "config.json":
+        shutil.copy2(os.path.join(hf, name), os.path.join(dst, name))
+print("merged", cls.__name__, "->", dst)
+"""
+
+
 def merge_job(
     *,
     export_id: str,
@@ -32,17 +57,31 @@ def merge_job(
     mem_gib: int,
     node_selector: dict[str, str] | None = None,
     gpu: bool = False,
+    peft_base: str | None = None,
 ) -> dict[str, Any]:
     """`gpu`: the merge needs one GPU (verl's Megatron converter initialises CUDA);
-    otherwise it is CPU-only."""
+    otherwise it is CPU-only. `peft_base`: merge the checkpoint's HuggingFace PEFT
+    adapter into this base model (Megatron LoRA runs) instead of running verl's merger."""
     src = f"{FSX_MOUNT}/runs/{run_id}/ckpt/global_step_{step}/actor"
     dst = export_dir(export_id)
+    if peft_base:
+        adapter = f"{src}/model/huggingface/adapter"
+        merge = (
+            f"test -f {adapter}/adapter_config.json || "
+            f"{{ echo 'no PEFT adapter at {adapter}'; exit 2; }}\n"
+            f"cat > /tmp/peft_merge.py <<'PY'\n{PEFT_MERGE}PY\n"
+            f"HF_HOME={FSX_MOUNT}/hf python /tmp/peft_merge.py {src} {dst} {peft_base}\n"
+        )
+    else:
+        merge = (
+            f"python -m verl.model_merger merge --backend {backend} --local_dir {src} "
+            f"--target_dir {dst}\n"
+        )
     script = (
         "set -euo pipefail\n"
         f"test -d {src} || {{ echo 'checkpoint {src} not found on FSx'; exit 2; }}\n"
-        f"python -m verl.model_merger merge --backend {backend} --local_dir {src} "
-        f"--target_dir {dst}\n"
-        f"aws s3 sync --only-show-errors {dst} s3://{bucket}/exports/{export_id}/\n"
+        + merge
+        + f"aws s3 sync --only-show-errors {dst} s3://{bucket}/exports/{export_id}/\n"
         f"du -sb {dst} | cut -f1 > {dst}/.size && echo merged $(cat {dst}/.size) bytes\n"
     )
     return {
@@ -95,13 +134,14 @@ def merge_job(
 
 
 def merge_resources(
-    params_b: float | None, gpu_group: str, backend: str = "fsdp"
+    params_b: float | None, gpu_group: str, backend: str = "fsdp", lora: bool = False
 ) -> tuple[str, int, bool]:
-    """(group, host RAM GiB, needs a GPU). Small FSDP models merge on the CPU system node,
-    big ones in GPU-node RAM; Megatron checkpoints merge with one GPU of the run's pool,
-    since verl's Megatron converter initialises CUDA (it fails on the system node)."""
+    """(group, host RAM GiB, needs a GPU). Small models merge on the CPU system node, big
+    ones in GPU-node RAM. A full Megatron checkpoint merges with one GPU of the run's pool,
+    since verl's Megatron converter initialises CUDA; a Megatron LoRA run merges its PEFT
+    adapter on CPU like FSDP."""
     need = int((params_b or 8) * 4) + 6  # fp32 consolidation of the shards in host RAM
-    if backend == "megatron":
+    if backend == "megatron" and not lora:
         return gpu_group, min(need, 1500), True
     if need <= 26:  # system node: ml.m5.2xlarge, 32 GiB
         return "system", need, False

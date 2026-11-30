@@ -59,8 +59,10 @@ def stage_merge(ctx: StageContext) -> None:
     from ..catalog import models
 
     params_b = models.check_model(run["model_id"]).params_b
+    plan = run["spec"]["plan"]
+    lora = str(plan.get("strategy", "")).endswith("lora")
     group, mem, gpu = svc.merge_resources(
-        params_b, run["compute"]["instance_group"], run["spec"]["plan"]["profile"]
+        params_b, run["compute"]["instance_group"], plan["profile"], lora
     )
     from ..services import pools
 
@@ -79,6 +81,9 @@ def stage_merge(ctx: StageContext) -> None:
         mem_gib=mem,
         node_selector=pools.node_selector(provider, group),
         gpu=gpu,
+        # Megatron LoRA: the dist_ckpt holds only adapter shards verl cannot merge; the
+        # checkpoint's HuggingFace PEFT adapter is merged into the base model instead
+        peft_base=run["model_id"] if lora and plan["profile"] == "megatron" else None,
     )
     name = job["metadata"]["name"]
     if not kube.get(c["region"], c["eks_name"], "batch/v1", "Job", name):

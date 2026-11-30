@@ -33,7 +33,16 @@ _QUIET = {
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 }
 # Substrings of Claude Code's error result when the smoke model cannot be used
-_ACCESS_ERRORS = ("access", "denied", "not authorized", "model identifier", "not available")
+_ACCESS_ERRORS = (
+    "access",
+    "denied",
+    "not authorized",
+    "model identifier",
+    "not available",
+    "401",
+    "authentication",
+    "api key",
+)
 
 
 def build(prompt: str, config: dict, *, region: str, max_turns: int, smoke_model: str) -> Launch:
@@ -46,7 +55,9 @@ def build(prompt: str, config: dict, *, region: str, max_turns: int, smoke_model
         model = config["model_id"]
         env |= {
             "ANTHROPIC_BASE_URL": config["base_url"].rstrip("/").removesuffix("/v1"),
-            "ANTHROPIC_API_KEY": config.get("api_key") or "EMPTY",
+            # sent as Authorization: Bearer, which both the rollout gateway and vLLM's
+            # --api-key accept (ANTHROPIC_API_KEY goes in x-api-key, which vLLM rejects: 401)
+            "ANTHROPIC_AUTH_TOKEN": config.get("api_key") or "EMPTY",
         }
     env |= {k: model for k in _MODEL_VARS}
     cmd = [

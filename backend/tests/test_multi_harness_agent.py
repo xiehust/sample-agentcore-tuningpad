@@ -66,7 +66,8 @@ def test_claude_code_talks_to_the_gateway_with_the_session_key():
     env = launch.env
     # Claude Code appends /v1/messages itself
     assert env["ANTHROPIC_BASE_URL"] == "http://10.0.0.5:18765"
-    assert env["ANTHROPIC_API_KEY"] == "sid-123"
+    # a Bearer token: the gateway and vLLM's --api-key both accept it; vLLM 401s x-api-key
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "sid-123" and "ANTHROPIC_API_KEY" not in env
     # every model alias, including the small/fast one, is the policy being trained
     for k in (
         "ANTHROPIC_MODEL",
@@ -99,7 +100,7 @@ def test_claude_code_smoke_uses_the_configured_bedrock_model(monkeypatch):
     assert env["CLAUDE_CODE_USE_BEDROCK"] == "1"
     assert env["AWS_REGION"] == "eu-west-1"
     assert env["ANTHROPIC_MODEL"] == SMOKE_MODEL
-    assert "ANTHROPIC_BASE_URL" not in env and "ANTHROPIC_API_KEY" not in env
+    assert "ANTHROPIC_BASE_URL" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
     # Bedrock needs the runtime role's credentials, so smoke passes them through
     assert env["AWS_CONTAINER_CREDENTIALS_FULL_URI"] == "http://169.254.170.2/creds"
 
