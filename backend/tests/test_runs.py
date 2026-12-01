@@ -1574,7 +1574,7 @@ def test_claude_code_preset_plans_the_layout_that_ran():
     t = get_template("multi_harness")
     preset = next(p for p in t["presets"] if p["id"] == PRESET)
     assert set(preset["label"]) == {"en", "zh-CN"}
-    assert "not verified" in preset["label"]["en"] and "未验证" in preset["label"]["zh-CN"]
+    assert "(verified)" in preset["label"]["en"] and "已验证" in preset["label"]["zh-CN"]  # #7
     assert (preset["prefer"], preset["tuning"]) == ("megatron", "lora")
     params = rt.merge_params(preset["params"])
     assert params["enable_thinking"] is True and params["max_model_len"] == 131072

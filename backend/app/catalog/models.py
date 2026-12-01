@@ -28,7 +28,10 @@ VLLM_PARSERS: dict[str, dict[str, str | None]] = {
 PRESETS: list[dict[str, Any]] = [
     {"id": "Qwen/Qwen3.5-2B", "verified": "verl FSDP, 1 & 8 GPU (experiments/qwen35_2b_gsm8k)"},
     {"id": "Qwen/Qwen3-4B-Instruct-2507", "verified": "verl FSDP full/LoRA, Megatron LoRA (math)"},
-    {"id": "Qwen/Qwen3.5-4B", "verified": None},
+    {
+        "id": "Qwen/Qwen3.5-4B",
+        "verified": "verl Megatron LoRA TP2 CP4, thinking 128k (multi_harness)",
+    },
     {"id": "Qwen/Qwen3.5-9B", "verified": None},
     {"id": "Qwen/Qwen3-8B", "verified": None},
     {"id": "Qwen/Qwen3.6-27B", "verified": "verl Megatron LoRA TP4 CP2 (officebench, migration)"},
